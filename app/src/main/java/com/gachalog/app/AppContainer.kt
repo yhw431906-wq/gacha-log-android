@@ -1,0 +1,51 @@
+package com.gachalog.app
+
+import android.content.Context
+import com.gachalog.app.core.database.GachaLogDatabase
+import com.gachalog.app.core.repository.GachaRepository
+import com.gachalog.app.core.security.CredentialStore
+import com.gachalog.app.core.security.EncryptedCredentialStore
+import kotlinx.serialization.json.Json
+import okhttp3.OkHttpClient
+import java.util.concurrent.TimeUnit
+
+/**
+ * 轻量级应用级依赖容器（零反射/零注解生成开销，保持小体量与快速冷启动）
+ */
+class AppContainer(context: Context) {
+
+    private val appContext = context.applicationContext
+
+    val json: Json by lazy {
+        Json {
+            ignoreUnknownKeys = true
+            isLenient = true
+            encodeDefaults = true
+            prettyPrint = false
+        }
+    }
+
+    val okHttpClient: OkHttpClient by lazy {
+        OkHttpClient.Builder()
+            .connectTimeout(15, TimeUnit.SECONDS)
+            .readTimeout(20, TimeUnit.SECONDS)
+            .writeTimeout(20, TimeUnit.SECONDS)
+            .retryOnConnectionFailure(true)
+            .build()
+    }
+
+    val database: GachaLogDatabase by lazy {
+        GachaLogDatabase.build(appContext)
+    }
+
+    val credentialStore: CredentialStore by lazy {
+        EncryptedCredentialStore.create(appContext)
+    }
+
+    val repository: GachaRepository by lazy {
+        GachaRepository(
+            database = database,
+            credentialStore = credentialStore
+        )
+    }
+}
