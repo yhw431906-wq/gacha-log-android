@@ -2,9 +2,11 @@ package com.gachalog.app
 
 import android.content.Context
 import com.gachalog.app.core.database.GachaLogDatabase
+import com.gachalog.app.core.io.GachaImportExportManager
 import com.gachalog.app.core.repository.GachaRepository
 import com.gachalog.app.core.security.CredentialStore
 import com.gachalog.app.core.security.EncryptedCredentialStore
+import com.gachalog.app.core.stats.GachaStatEngine
 import kotlinx.serialization.json.Json
 import okhttp3.OkHttpClient
 import java.util.concurrent.TimeUnit
@@ -46,6 +48,22 @@ class AppContainer(context: Context) {
         GachaRepository(
             database = database,
             credentialStore = credentialStore
+        )
+    }
+
+    val statEngine: GachaStatEngine by lazy {
+        GachaStatEngine(json = json)
+    }
+
+    val importExportManager: GachaImportExportManager by lazy {
+        GachaImportExportManager(
+            repository = repository,
+            json = Json {
+                ignoreUnknownKeys = true
+                isLenient = true
+                encodeDefaults = true
+                prettyPrint = true
+            }
         )
     }
 }
