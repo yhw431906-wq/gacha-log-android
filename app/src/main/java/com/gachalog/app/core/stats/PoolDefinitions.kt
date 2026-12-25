@@ -3,15 +3,19 @@ package com.gachalog.app.core.stats
 import com.gachalog.app.core.model.GameId
 
 /**
- * 单个卡池大类的规则配置
+ * 单个卡池大类的规则配置（包含各游戏独立的保底上限与欧/平/非抽数阈值）
  */
 data class PoolRule(
     val category: String,
     val displayName: String,
+    val shortTabName: String,
     val highRarity: Int,
     val midRarity: Int,
     val hardPity: Int,
     val softPityStart: Int,
+    /** <= luckGreatMax 标为翠绿（欧）；<= luckNormalMax 标为明黄（平）；> luckNormalMax 标为粉红/珊瑚红（非） */
+    val luckGreatMax: Int,
+    val luckNormalMax: Int,
     val supportsOffBannerRate: Boolean = false,
     /**
      * true 表示不同具体卡池（按 poolId / poolName 区分）的保底水位互相独立不继承
@@ -23,6 +27,14 @@ data class PoolRule(
      */
     val bannerSparkLimit: Int? = null,
     val displayOrder: Int = 0
+)
+
+/**
+ * 顶部三列汇总卡的列定义（各游戏自定义 3 个主栏位，严格区分不共享保底的卡池）
+ */
+data class OverviewColumnSpec(
+    val title: String,
+    val categories: List<String>
 )
 
 /**
@@ -64,18 +76,12 @@ object PoolRulesRegistry {
     const val ZZZ_STANDARD = "ZZZ_STANDARD"
     const val ZZZ_BANGBOO = "ZZZ_BANGBOO"
 
-    /**
-     * 星铁常驻 5★ 角色（默认判定小保底歪池名单，支持中文名、英文名与常见 item_id）
-     */
     val hsrStandard5StarChars: Set<String> = setOf(
         "姬子", "瓦尔特", "布洛妮娅", "杰帕德", "克拉拉", "彦卿", "白露",
         "Himeko", "Welt", "Bronya", "Gepard", "Clara", "Yanqing", "Bailu",
         "1003", "1004", "1101", "1104", "1107", "1209", "1211"
     )
 
-    /**
-     * 星铁常驻 5★ 光锥
-     */
     val hsrStandard5StarLightCones: Set<String> = setOf(
         "银河铁道之夜", "以世界之名", "但战斗还未结束", "制胜的瞬间",
         "无可取代的东西", "如泥酣眠", "时节不居",
@@ -84,17 +90,11 @@ object PoolRulesRegistry {
         "23000", "23001", "23002", "23003", "23004", "23005", "23006"
     )
 
-    /**
-     * 原神常驻 5★ 角色（预留）
-     */
     val genshinStandard5StarChars: Set<String> = setOf(
         "琴", "迪卢克", "七七", "莫娜", "刻晴", "提纳里", "迪希雅", "梦见月瑞希",
         "Jean", "Diluc", "Qiqi", "Mona", "Keqing", "Tighnari", "Dehya", "Yumemizuki Mizuki"
     )
 
-    /**
-     * 绝区零常驻 S 级代理人（预留）
-     */
     val zzzStandardSChars: Set<String> = setOf(
         "猫又", "「11号」", "11号", "珂蕾妲", "冯·莱卡恩", "格莉丝", "丽娜",
         "Nekomata", "Soldier 11", "Koleda", "Lycaon", "Grace", "Rina"
@@ -102,40 +102,68 @@ object PoolRulesRegistry {
 
     private val rulesByGame: Map<GameId, List<PoolRule>> = mapOf(
         GameId.HSR to listOf(
-            PoolRule(HSR_CHAR_EVENT, "角色活动跃迁", highRarity = 5, midRarity = 4, hardPity = 90, softPityStart = 74, supportsOffBannerRate = true, displayOrder = 0),
-            PoolRule(HSR_LC_EVENT, "光锥活动跃迁", highRarity = 5, midRarity = 4, hardPity = 80, softPityStart = 66, supportsOffBannerRate = true, displayOrder = 1),
-            PoolRule(HSR_COLLAB_CHAR, "联动角色跃迁", highRarity = 5, midRarity = 4, hardPity = 90, softPityStart = 74, supportsOffBannerRate = true, displayOrder = 2),
-            PoolRule(HSR_COLLAB_LC, "联动光锥跃迁", highRarity = 5, midRarity = 4, hardPity = 80, softPityStart = 66, supportsOffBannerRate = true, displayOrder = 3),
-            PoolRule(HSR_STANDARD, "群星跃迁（常驻）", highRarity = 5, midRarity = 4, hardPity = 90, softPityStart = 74, supportsOffBannerRate = false, displayOrder = 4),
-            PoolRule(HSR_NOVICE, "始发跃迁（新手）", highRarity = 5, midRarity = 4, hardPity = 50, softPityStart = 50, supportsOffBannerRate = false, displayOrder = 5)
+            PoolRule(HSR_CHAR_EVENT, "角色活动跃迁", "角色池", highRarity = 5, midRarity = 4, hardPity = 90, softPityStart = 74, luckGreatMax = 45, luckNormalMax = 73, supportsOffBannerRate = true, displayOrder = 0),
+            PoolRule(HSR_LC_EVENT, "光锥活动跃迁", "光锥池", highRarity = 5, midRarity = 4, hardPity = 80, softPityStart = 66, luckGreatMax = 40, luckNormalMax = 65, supportsOffBannerRate = true, displayOrder = 1),
+            PoolRule(HSR_COLLAB_CHAR, "联动角色跃迁", "联动角色", highRarity = 5, midRarity = 4, hardPity = 90, softPityStart = 74, luckGreatMax = 45, luckNormalMax = 73, supportsOffBannerRate = true, displayOrder = 2),
+            PoolRule(HSR_COLLAB_LC, "联动光锥跃迁", "联动光锥", highRarity = 5, midRarity = 4, hardPity = 80, softPityStart = 66, luckGreatMax = 40, luckNormalMax = 65, supportsOffBannerRate = true, displayOrder = 3),
+            PoolRule(HSR_STANDARD, "群星跃迁（常驻）", "常驻池", highRarity = 5, midRarity = 4, hardPity = 90, softPityStart = 74, luckGreatMax = 45, luckNormalMax = 73, supportsOffBannerRate = false, displayOrder = 4),
+            PoolRule(HSR_NOVICE, "始发跃迁（新手）", "新手池", highRarity = 5, midRarity = 4, hardPity = 50, softPityStart = 50, luckGreatMax = 25, luckNormalMax = 45, supportsOffBannerRate = false, displayOrder = 5)
         ),
         GameId.ARKNIGHTS to listOf(
-            PoolRule(AK_LIMITED, "限定寻访", highRarity = 6, midRarity = 5, hardPity = 99, softPityStart = 51, supportsOffBannerRate = true, pityResetsPerBanner = true, bannerSparkLimit = 300, displayOrder = 0),
-            PoolRule(AK_STANDARD, "标准寻访", highRarity = 6, midRarity = 5, hardPity = 99, softPityStart = 51, supportsOffBannerRate = true, pityResetsPerBanner = false, displayOrder = 1),
-            PoolRule(AK_CLASSIC, "中坚寻访", highRarity = 6, midRarity = 5, hardPity = 99, softPityStart = 51, supportsOffBannerRate = true, pityResetsPerBanner = false, displayOrder = 2),
-            PoolRule(AK_COLLAB, "联动寻访", highRarity = 6, midRarity = 5, hardPity = 99, softPityStart = 51, supportsOffBannerRate = true, pityResetsPerBanner = true, bannerSparkLimit = 120, displayOrder = 3),
-            PoolRule(AK_SPECIAL, "特殊/新手寻访", highRarity = 6, midRarity = 5, hardPity = 99, softPityStart = 51, supportsOffBannerRate = false, pityResetsPerBanner = true, displayOrder = 4)
+            PoolRule(AK_LIMITED, "限定寻访", "限定池", highRarity = 6, midRarity = 5, hardPity = 99, softPityStart = 51, luckGreatMax = 30, luckNormalMax = 55, supportsOffBannerRate = true, pityResetsPerBanner = true, bannerSparkLimit = 300, displayOrder = 0),
+            PoolRule(AK_STANDARD, "标准寻访", "标准池", highRarity = 6, midRarity = 5, hardPity = 99, softPityStart = 51, luckGreatMax = 30, luckNormalMax = 55, supportsOffBannerRate = true, pityResetsPerBanner = false, displayOrder = 1),
+            PoolRule(AK_CLASSIC, "中坚寻访", "中坚池", highRarity = 6, midRarity = 5, hardPity = 99, softPityStart = 51, luckGreatMax = 30, luckNormalMax = 55, supportsOffBannerRate = true, pityResetsPerBanner = false, displayOrder = 2),
+            PoolRule(AK_COLLAB, "联动寻访", "联动池", highRarity = 6, midRarity = 5, hardPity = 99, softPityStart = 51, luckGreatMax = 30, luckNormalMax = 55, supportsOffBannerRate = true, pityResetsPerBanner = true, bannerSparkLimit = 120, displayOrder = 3),
+            PoolRule(AK_SPECIAL, "特殊/新手寻访", "特殊池", highRarity = 6, midRarity = 5, hardPity = 99, softPityStart = 51, luckGreatMax = 30, luckNormalMax = 55, supportsOffBannerRate = false, pityResetsPerBanner = true, displayOrder = 4)
         ),
         GameId.ENDFIELD to listOf(
-            PoolRule(EF_CHAR_EVENT, "特许寻访", highRarity = 6, midRarity = 5, hardPity = 80, softPityStart = 66, supportsOffBannerRate = true, pityResetsPerBanner = false, bannerSparkLimit = 120, displayOrder = 0),
-            PoolRule(EF_WEAPON, "武库申领", highRarity = 6, midRarity = 5, hardPity = 40, softPityStart = 40, supportsOffBannerRate = true, pityResetsPerBanner = true, bannerSparkLimit = 80, displayOrder = 1),
-            PoolRule(EF_CHAR_STANDARD, "基础寻访", highRarity = 6, midRarity = 5, hardPity = 80, softPityStart = 66, supportsOffBannerRate = false, pityResetsPerBanner = false, displayOrder = 2),
-            PoolRule(EF_CHAR_NOVICE, "启程寻访", highRarity = 6, midRarity = 5, hardPity = 40, softPityStart = 40, supportsOffBannerRate = false, pityResetsPerBanner = true, displayOrder = 3)
+            PoolRule(EF_CHAR_EVENT, "特许寻访", "限定角色", highRarity = 6, midRarity = 5, hardPity = 80, softPityStart = 66, luckGreatMax = 35, luckNormalMax = 60, supportsOffBannerRate = true, pityResetsPerBanner = false, bannerSparkLimit = 120, displayOrder = 0),
+            PoolRule(EF_WEAPON, "武库申领", "武器池", highRarity = 6, midRarity = 5, hardPity = 40, softPityStart = 40, luckGreatMax = 20, luckNormalMax = 32, supportsOffBannerRate = true, pityResetsPerBanner = true, bannerSparkLimit = 80, displayOrder = 1),
+            PoolRule(EF_CHAR_STANDARD, "基础寻访", "常驻池", highRarity = 6, midRarity = 5, hardPity = 80, softPityStart = 66, luckGreatMax = 35, luckNormalMax = 60, supportsOffBannerRate = false, pityResetsPerBanner = false, displayOrder = 2),
+            PoolRule(EF_CHAR_NOVICE, "启程寻访", "新手池", highRarity = 6, midRarity = 5, hardPity = 40, softPityStart = 40, luckGreatMax = 20, luckNormalMax = 32, supportsOffBannerRate = false, pityResetsPerBanner = true, displayOrder = 3)
         ),
         GameId.GENSHIN to listOf(
-            PoolRule(GS_CHAR_EVENT, "角色活动祈愿", highRarity = 5, midRarity = 4, hardPity = 90, softPityStart = 74, supportsOffBannerRate = true, displayOrder = 0),
-            PoolRule(GS_WEAPON_EVENT, "武器活动祈愿", highRarity = 5, midRarity = 4, hardPity = 80, softPityStart = 63, supportsOffBannerRate = true, displayOrder = 1),
-            PoolRule(GS_CHRONICLED, "集录祈愿", highRarity = 5, midRarity = 4, hardPity = 90, softPityStart = 74, supportsOffBannerRate = true, displayOrder = 2),
-            PoolRule(GS_STANDARD, "常驻祈愿", highRarity = 5, midRarity = 4, hardPity = 90, softPityStart = 74, supportsOffBannerRate = false, displayOrder = 3),
-            PoolRule(GS_NOVICE, "新手祈愿", highRarity = 5, midRarity = 4, hardPity = 20, softPityStart = 20, supportsOffBannerRate = false, displayOrder = 4)
+            PoolRule(GS_CHAR_EVENT, "角色活动祈愿", "角色池", highRarity = 5, midRarity = 4, hardPity = 90, softPityStart = 74, luckGreatMax = 45, luckNormalMax = 73, supportsOffBannerRate = true, displayOrder = 0),
+            PoolRule(GS_WEAPON_EVENT, "武器活动祈愿", "武器池", highRarity = 5, midRarity = 4, hardPity = 80, softPityStart = 63, luckGreatMax = 40, luckNormalMax = 62, supportsOffBannerRate = true, displayOrder = 1),
+            PoolRule(GS_CHRONICLED, "集录祈愿", "集录池", highRarity = 5, midRarity = 4, hardPity = 90, softPityStart = 74, luckGreatMax = 45, luckNormalMax = 73, supportsOffBannerRate = true, displayOrder = 2),
+            PoolRule(GS_STANDARD, "常驻祈愿", "常驻池", highRarity = 5, midRarity = 4, hardPity = 90, softPityStart = 74, luckGreatMax = 45, luckNormalMax = 73, supportsOffBannerRate = false, displayOrder = 3),
+            PoolRule(GS_NOVICE, "新手祈愿", "新手池", highRarity = 5, midRarity = 4, hardPity = 20, softPityStart = 20, luckGreatMax = 10, luckNormalMax = 18, supportsOffBannerRate = false, displayOrder = 4)
         ),
         GameId.ZZZ to listOf(
-            PoolRule(ZZZ_CHAR_EVENT, "独家频段", highRarity = 5, midRarity = 4, hardPity = 90, softPityStart = 74, supportsOffBannerRate = true, displayOrder = 0),
-            PoolRule(ZZZ_WEAPON_EVENT, "音擎频段", highRarity = 5, midRarity = 4, hardPity = 80, softPityStart = 65, supportsOffBannerRate = true, displayOrder = 1),
-            PoolRule(ZZZ_STANDARD, "常驻频段", highRarity = 5, midRarity = 4, hardPity = 90, softPityStart = 74, supportsOffBannerRate = false, displayOrder = 2),
-            PoolRule(ZZZ_BANGBOO, "邦布频段", highRarity = 5, midRarity = 4, hardPity = 80, softPityStart = 65, supportsOffBannerRate = false, displayOrder = 3)
+            PoolRule(ZZZ_CHAR_EVENT, "独家频段", "独家池", highRarity = 5, midRarity = 4, hardPity = 90, softPityStart = 74, luckGreatMax = 45, luckNormalMax = 73, supportsOffBannerRate = true, displayOrder = 0),
+            PoolRule(ZZZ_WEAPON_EVENT, "音擎频段", "音擎池", highRarity = 5, midRarity = 4, hardPity = 80, softPityStart = 65, luckGreatMax = 40, luckNormalMax = 64, supportsOffBannerRate = true, displayOrder = 1),
+            PoolRule(ZZZ_STANDARD, "常驻频段", "常驻池", highRarity = 5, midRarity = 4, hardPity = 90, softPityStart = 74, luckGreatMax = 45, luckNormalMax = 73, supportsOffBannerRate = false, displayOrder = 2),
+            PoolRule(ZZZ_BANGBOO, "邦布频段", "邦布池", highRarity = 5, midRarity = 4, hardPity = 80, softPityStart = 65, luckGreatMax = 40, luckNormalMax = 64, supportsOffBannerRate = false, displayOrder = 3)
         )
     )
+
+    fun overviewColumnsFor(gameId: GameId): List<OverviewColumnSpec> = when (gameId) {
+        GameId.HSR -> listOf(
+            OverviewColumnSpec("角色", listOf(HSR_CHAR_EVENT, HSR_COLLAB_CHAR)),
+            OverviewColumnSpec("光锥", listOf(HSR_LC_EVENT, HSR_COLLAB_LC)),
+            OverviewColumnSpec("常驻", listOf(HSR_STANDARD, HSR_NOVICE))
+        )
+        GameId.ARKNIGHTS -> listOf(
+            OverviewColumnSpec("限定", listOf(AK_LIMITED, AK_COLLAB)),
+            OverviewColumnSpec("标准", listOf(AK_STANDARD)),
+            OverviewColumnSpec("中坚", listOf(AK_CLASSIC, AK_SPECIAL))
+        )
+        GameId.ENDFIELD -> listOf(
+            OverviewColumnSpec("限定", listOf(EF_CHAR_EVENT)),
+            OverviewColumnSpec("基础", listOf(EF_CHAR_STANDARD, EF_CHAR_NOVICE)),
+            OverviewColumnSpec("武器", listOf(EF_WEAPON))
+        )
+        GameId.GENSHIN -> listOf(
+            OverviewColumnSpec("角色", listOf(GS_CHAR_EVENT, GS_CHRONICLED)),
+            OverviewColumnSpec("武器", listOf(GS_WEAPON_EVENT)),
+            OverviewColumnSpec("常驻", listOf(GS_STANDARD, GS_NOVICE))
+        )
+        GameId.ZZZ -> listOf(
+            OverviewColumnSpec("独家", listOf(ZZZ_CHAR_EVENT)),
+            OverviewColumnSpec("音擎", listOf(ZZZ_WEAPON_EVENT)),
+            OverviewColumnSpec("常驻", listOf(ZZZ_STANDARD, ZZZ_BANGBOO))
+        )
+    }
 
     fun rulesFor(gameId: GameId): List<PoolRule> = rulesByGame[gameId].orEmpty()
 
@@ -144,17 +172,17 @@ object PoolRulesRegistry {
             ?: PoolRule(
                 category = poolCategory,
                 displayName = poolCategory,
+                shortTabName = poolCategory,
                 highRarity = gameId.maxRarity,
                 midRarity = gameId.maxRarity - 1,
                 hardPity = if (gameId.maxRarity == 6) 80 else 90,
                 softPityStart = if (gameId.maxRarity == 6) 51 else 74,
+                luckGreatMax = 35,
+                luckNormalMax = 65,
                 displayOrder = 99
             )
     }
 
-    /**
-     * 将官方/导入的原始卡池类型码或池名归一化为标准 [poolCategory]
-     */
     fun normalizePoolCategory(
         gameId: GameId,
         rawPoolType: String,
@@ -223,9 +251,6 @@ object PoolRulesRegistry {
         }
     }
 
-    /**
-     * 将内部归一化分类转回 UIGF v4 的 uigf_gacha_type（用于米家导出）
-     */
     fun toUigfGachaType(gameId: GameId, poolCategory: String, fallbackRaw: String): String {
         return when (gameId) {
             GameId.HSR -> when (poolCategory) {

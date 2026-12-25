@@ -1,0 +1,19 @@
+{
+  "gameId": "HSR",
+  "version": 1,
+  "pools": [
+    {
+      "poolId": "1",
+      "poolCategory": "HSR_STANDARD",
+      "poolName": "群星跃迁",
+      "upItems": []
+    },
+    {
+      "poolId": "2",
+      "poolCategory": "HSR_NOVICE",
+      "poolName": "始发跃迁",
+      "upItems": []
+    }
+  ],
+  "itemAvatars": {}
+}

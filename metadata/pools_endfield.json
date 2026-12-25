@@ -1,0 +1,19 @@
+{
+  "gameId": "ENDFIELD",
+  "version": 1,
+  "pools": [
+    {
+      "poolId": "E_CharacterGachaPoolType_Standard",
+      "poolCategory": "EF_CHAR_STANDARD",
+      "poolName": "基础寻访",
+      "upItems": []
+    },
+    {
+      "poolId": "E_CharacterGachaPoolType_Beginner",
+      "poolCategory": "EF_CHAR_NOVICE",
+      "poolName": "启程寻访",
+      "upItems": []
+    }
+  ],
+  "itemAvatars": {}
+}

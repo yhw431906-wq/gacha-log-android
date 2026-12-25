@@ -1,0 +1,13 @@
+{
+  "gameId": "ARKNIGHTS",
+  "version": 1,
+  "pools": [
+    {
+      "poolId": "限定寻访·庆典",
+      "poolCategory": "AK_LIMITED",
+      "poolName": "限定寻访·庆典",
+      "upItems": ["维什戴尔", "逻各斯"]
+    }
+  ],
+  "itemAvatars": {}
+}

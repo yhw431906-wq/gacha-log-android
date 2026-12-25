@@ -1,8 +1,10 @@
 package com.gachalog.app.core.io
 
+import android.app.Application
 import android.content.Context
 import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
+import org.robolectric.annotation.Config
 import com.gachalog.app.core.database.GachaLogDatabase
 import com.gachalog.app.core.model.GameId
 import com.gachalog.app.core.model.ServerChannel
@@ -20,6 +22,7 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 
 @RunWith(RobolectricTestRunner::class)
+@Config(application = Application::class)
 class ImportExportCodecTest {
 
     private lateinit var database: GachaLogDatabase

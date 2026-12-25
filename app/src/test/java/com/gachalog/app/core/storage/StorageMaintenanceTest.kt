@@ -1,8 +1,10 @@
 package com.gachalog.app.core.storage
 
+import android.app.Application
 import android.content.Context
 import android.database.sqlite.SQLiteDatabase
 import androidx.test.core.app.ApplicationProvider
+import org.robolectric.annotation.Config
 import com.gachalog.app.core.database.DatabaseBackupManager
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -15,6 +17,7 @@ import org.robolectric.RobolectricTestRunner
 import java.io.File
 
 @RunWith(RobolectricTestRunner::class)
+@Config(application = Application::class)
 class StorageMaintenanceTest {
 
     @Test

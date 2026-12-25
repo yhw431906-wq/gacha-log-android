@@ -154,6 +154,55 @@ class GachaStatEngineTest {
         assertEquals(18, efPool.highRarityHistory.single().pullsSpent)
         assertNotNull(efPool.avgPullsPerHighRarity)
         assertTrue(efPool.currentPity == 0)
+
+        // 验证免费十连被单独拆分至 freePullBlock，并且不污染常规付费出金行
+        val banner = efPool.bannerSections.single()
+        assertEquals(10, banner.freePullBlock?.pullCount)
+        assertEquals(1, banner.drops.size)
+        // 17 抽 5★ 伴生角色全部挂在该 6★ 下面用于小头像排展示
+        assertEquals(17, banner.drops.single().companionMidRarityItems.size)
+    }
+
+    @Test
+    fun bannerSections_trackCarriedPityAndSeparateCharacterFromWeaponPools() {
+        val records = mutableListOf<GachaRecordEntity>()
+        var seq = 1L
+
+        // 角色池 A 垫了 10 抽未出金（含 1 个 4★ 伴生）
+        repeat(9) {
+            records.add(makeRecord(GameId.HSR, seq++.toString(), PoolRulesRegistry.HSR_CHAR_EVENT, "11", "banner_A", "三星光锥", 3, 1_720_000_000_000L + seq * 1000L, poolName = "角色池A"))
+        }
+        records.add(makeRecord(GameId.HSR, seq++.toString(), PoolRulesRegistry.HSR_CHAR_EVENT, "11", "banner_A", "停云", 4, 1_720_000_000_000L + seq * 1000L, poolName = "角色池A"))
+
+        // 角色池 B 抽 5 抽出金 -> 总消耗 15 抽，其中已垫 10 抽来自角色池 A
+        repeat(4) {
+            records.add(makeRecord(GameId.HSR, seq++.toString(), PoolRulesRegistry.HSR_CHAR_EVENT, "11", "banner_B", "三星光锥", 3, 1_721_000_000_000L + seq * 1000L, poolName = "角色池B"))
+        }
+        records.add(makeRecord(GameId.HSR, seq++.toString(), PoolRulesRegistry.HSR_CHAR_EVENT, "11", "banner_B", "飞霄", 5, 1_721_000_000_000L + seq * 1000L, poolName = "角色池B"))
+
+        // 光锥池独立抽了 3 抽，绝不与角色池混算保底
+        repeat(3) {
+            records.add(makeRecord(GameId.HSR, seq++.toString(), PoolRulesRegistry.HSR_LC_EVENT, "12", "lc_B", "三星光锥", 3, 1_721_100_000_000L + seq * 1000L, poolName = "光锥池B"))
+        }
+
+        val summary = engine.computeAccountSummary(GameId.HSR, records)
+        assertEquals(2, summary.poolStats.size)
+        assertEquals(3, summary.overviewColumns.size)
+        assertEquals(15, summary.overviewColumns[0].totalPulls) // 角色列
+        assertEquals(3, summary.overviewColumns[1].totalPulls)  // 光锥列
+
+        val charPool = summary.poolStats.single { it.rule.category == PoolRulesRegistry.HSR_CHAR_EVENT }
+        val lcPool = summary.poolStats.single { it.rule.category == PoolRulesRegistry.HSR_LC_EVENT }
+
+        assertEquals(0, charPool.currentPity)
+        assertEquals(3, lcPool.currentPity)
+
+        // 角色池按最新卡池倒序：banner_B 在前，banner_A 在后
+        assertEquals(listOf("角色池B", "角色池A"), charPool.bannerSections.map { it.bannerName })
+        val dropInB = charPool.bannerSections.first().drops.single()
+        assertEquals(15, dropInB.pullsSpent)
+        assertEquals(10, dropInB.carriedPityFromPrevBanner)
+        assertEquals(listOf("停云"), dropInB.companionMidRarityItems.map { it.itemName })
     }
 
     private fun makeRecord(

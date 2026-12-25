@@ -3,10 +3,13 @@ package com.gachalog.app
 import android.content.Context
 import com.gachalog.app.core.database.GachaLogDatabase
 import com.gachalog.app.core.io.GachaImportExportManager
+import com.gachalog.app.core.metadata.ItemAssetResolver
+import com.gachalog.app.core.metadata.MetadataSyncManager
 import com.gachalog.app.core.repository.GachaRepository
 import com.gachalog.app.core.security.CredentialStore
 import com.gachalog.app.core.security.EncryptedCredentialStore
 import com.gachalog.app.core.stats.GachaStatEngine
+import com.gachalog.app.core.storage.ThemePreferenceStore
 import kotlinx.serialization.json.Json
 import okhttp3.OkHttpClient
 import java.util.concurrent.TimeUnit
@@ -65,5 +68,23 @@ class AppContainer(context: Context) {
                 prettyPrint = true
             }
         )
+    }
+
+    val assetResolver: ItemAssetResolver by lazy {
+        ItemAssetResolver(appContext, json = json)
+    }
+
+    val metadataSyncManager: MetadataSyncManager by lazy {
+        MetadataSyncManager(
+            context = appContext,
+            okHttpClient = okHttpClient,
+            poolMetadataDao = database.poolMetadataDao(),
+            assetResolver = assetResolver,
+            json = json
+        )
+    }
+
+    val themePreferenceStore: ThemePreferenceStore by lazy {
+        ThemePreferenceStore(appContext)
     }
 }

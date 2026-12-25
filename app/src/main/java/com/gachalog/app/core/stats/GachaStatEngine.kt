@@ -4,20 +4,32 @@ import com.gachalog.app.core.database.entity.GachaRecordEntity
 import com.gachalog.app.core.database.entity.PoolMetadataEntity
 import com.gachalog.app.core.model.GameId
 import kotlinx.serialization.json.Json
+import java.time.Instant
+import java.time.ZoneOffset
+import java.time.format.DateTimeFormatter
 
 /**
- * 抽卡数据统计引擎（纯计算、无副作用、支持分游戏保底与小保底歪率规则）
+ * 抽卡数据统计引擎（纯计算、无副作用）：
+ * - 严格按不共享保底的卡池大类独立统计；
+ * - 每个大类内再按具体历史卡池切片，生成每期卡池卡片、跨池垫抽标记、每金伴生 5★/4★ 小头像排；
+ * - 自动生成顶部三栏汇总数据与趣味成就标签（十连双金、小保底连胜、连续吃保底等）。
  */
 class GachaStatEngine(
     private val json: Json = Json { ignoreUnknownKeys = true }
 ) {
+    private val monthDayFormatter = DateTimeFormatter.ofPattern("MM月dd日")
 
     fun computeAccountSummary(
         gameId: GameId,
         ascendingRecords: List<GachaRecordEntity>,
         poolMetadataList: List<PoolMetadataEntity> = emptyList()
     ): AccountGachaSummary {
-        val metadataMap = poolMetadataList.associateBy { it.poolId }
+        val metadataMap = buildMap {
+            poolMetadataList.forEach { meta ->
+                if (meta.poolId.isNotBlank()) put(meta.poolId, meta)
+                if (meta.poolName.isNotBlank()) putIfAbsent(meta.poolName, meta)
+            }
+        }
         val groupedByCategory = ascendingRecords.groupBy { it.poolCategory }
 
         val definedCategories = PoolRulesRegistry.rulesFor(gameId).map { it.category }
@@ -36,13 +48,15 @@ class GachaStatEngine(
         val totalHigh = ascendingRecords.count { it.rarity >= maxRarity }
         val totalMid = ascendingRecords.count { it.rarity == maxRarity - 1 }
 
-        // 全局平均出金抽数只汇总已出金消耗抽数之和 / 总出金数（口径清晰准确）
         val allDrops = poolStats.flatMap { it.highRarityHistory }
         val overallAvg = if (allDrops.isNotEmpty()) {
             allDrops.sumOf { it.pullsSpent }.toDouble() / allDrops.size
         } else {
             null
         }
+
+        val overviewColumns = buildOverviewColumns(gameId, poolStats)
+        val achievementTags = buildAchievementTags(gameId, ascendingRecords, poolStats)
 
         return AccountGachaSummary(
             gameId = gameId,
@@ -51,6 +65,8 @@ class GachaStatEngine(
             totalMidRarity = totalMid,
             overallHighRarityRate = if (totalPulls == 0) 0.0 else totalHigh.toDouble() / totalPulls,
             overallAvgPullsPerHighRarity = overallAvg,
+            overviewColumns = overviewColumns,
+            achievementTags = achievementTags,
             poolStats = poolStats
         )
     }
@@ -72,9 +88,16 @@ class GachaStatEngine(
         var countedPulls = 0
         var nextIsGuaranteed = false
 
-        // 独立水位池（如方舟限定池/联动池、终末地武器池）按具体 bannerKey 追踪水位与井进度
         val bannerPityMap = mutableMapOf<String, Int>()
         val bannerTotalPullsMap = mutableMapOf<String, Int>()
+        val bannerCompanionsBuffer = mutableMapOf<String, MutableList<CompanionItem>>()
+        val globalCompanionsBuffer = mutableListOf<CompanionItem>()
+
+        // 追踪跨池继承时上一个卡池的已垫水位，用于展示“已垫 N 抽”
+        var currentBannerKey: String? = null
+        var carriedPityIntoBanner = 0
+        var hasDroppedInCurrentBanner = false
+
         var latestBannerKey: String? = null
         var latestBannerDisplayName: String? = null
 
@@ -85,16 +108,47 @@ class GachaStatEngine(
         var pullsSpentForUpTracking = 0
         var totalPullsAcrossUpDrops = 0
 
+        // 按具体卡池聚合的临时工作区（保持出现顺序，最后按最新时间倒序输出）
+        val bannerBuilders = linkedMapOf<String, MutableBannerAccumulator>()
+
         for (record in sorted) {
             val bannerKey = bannerKeyOf(record)
-            latestBannerKey = bannerKey
-            if (record.poolName.isNotBlank()) {
-                latestBannerDisplayName = record.poolName
+            val meta = metadataMap[record.poolId] ?: metadataMap[record.poolName]
+            val resolvedName = meta?.poolName?.takeIf { it.isNotBlank() }
+                ?: record.poolName.takeIf { it.isNotBlank() }
+                ?: rule.displayName
+
+            if (currentBannerKey != bannerKey) {
+                carriedPityIntoBanner = if (!rule.pityResetsPerBanner) globalPity else 0
+                hasDroppedInCurrentBanner = false
+                currentBannerKey = bannerKey
             }
 
-            // 特殊免费赠送抽（如终末地赠送十连）计入总抽数，但不计入常规保底水位
+            latestBannerKey = bannerKey
+            latestBannerDisplayName = resolvedName
+
+            val acc = bannerBuilders.getOrPut(bannerKey) {
+                val upList = meta?.let { parseUpList(it.upHighRarityJson) }.orEmpty()
+                MutableBannerAccumulator(
+                    bannerKey = bannerKey,
+                    poolId = record.poolId,
+                    bannerName = resolvedName,
+                    metaStartAt = meta?.startAt,
+                    metaEndAt = meta?.endAt,
+                    featuredItemName = upList.firstOrNull()
+                )
+            }
+            acc.recordTimestamp(record.pulledAt)
+            acc.totalPulls++
+
             val countsTowardPity = !record.isFree
-            if (countsTowardPity) {
+            if (!countsTowardPity) {
+                acc.freePulls++
+                if (record.rarity == rule.midRarity) {
+                    acc.freeCompanions.add(record.toCompanion())
+                }
+            } else {
+                acc.countedPulls++
                 countedPulls++
                 pullsSpentForUpTracking++
                 bannerTotalPullsMap[bannerKey] = (bannerTotalPullsMap[bannerKey] ?: 0) + 1
@@ -103,19 +157,37 @@ class GachaStatEngine(
                 } else {
                     globalPity++
                 }
+                if (record.rarity == rule.midRarity) {
+                    val comp = record.toCompanion()
+                    if (rule.pityResetsPerBanner) {
+                        bannerCompanionsBuffer.getOrPut(bannerKey) { mutableListOf() }.add(comp)
+                    } else {
+                        globalCompanionsBuffer.add(comp)
+                    }
+                }
             }
 
             if (record.rarity >= rule.highRarity) {
-                val pullsSpent = if (!countsTowardPity) {
-                    1
+                val pullsSpent: Int
+                val carried: Int
+                val companionsForThisDrop: List<CompanionItem>
+
+                if (!countsTowardPity) {
+                    pullsSpent = 1
+                    carried = 0
+                    companionsForThisDrop = emptyList()
                 } else if (rule.pityResetsPerBanner) {
-                    val spent = bannerPityMap[bannerKey] ?: 1
+                    pullsSpent = bannerPityMap[bannerKey] ?: 1
                     bannerPityMap[bannerKey] = 0
-                    spent
+                    carried = 0
+                    companionsForThisDrop = bannerCompanionsBuffer.remove(bannerKey)?.toList().orEmpty()
                 } else {
-                    val spent = globalPity
+                    pullsSpent = globalPity
                     globalPity = 0
-                    spent
+                    carried = if (!hasDroppedInCurrentBanner && carriedPityIntoBanner > 0) carriedPityIntoBanner else 0
+                    hasDroppedInCurrentBanner = true
+                    companionsForThisDrop = globalCompanionsBuffer.toList()
+                    globalCompanionsBuffer.clear()
                 }
 
                 val isOffBanner = evaluateOffBanner(gameId, rule, record, metadataMap)
@@ -146,21 +218,32 @@ class GachaStatEngine(
                             DropOutcome.UP
                         }
                     }
-                    else -> {
-                        // 尚无当期 UP 元数据时保持中性，不误判歪率
-                        DropOutcome.UNKNOWN
-                    }
+                    else -> DropOutcome.UNKNOWN
                 }
 
-                drops.add(
-                    HighRarityDrop(
-                        record = record,
-                        pullsSpent = pullsSpent,
-                        outcome = outcome,
-                        luckLevel = classifyLuck(rule, pullsSpent),
-                        isGuaranteed = wasGuaranteed
-                    )
+                val drop = HighRarityDrop(
+                    record = record,
+                    pullsSpent = pullsSpent,
+                    carriedPityFromPrevBanner = carried,
+                    outcome = outcome,
+                    luckLevel = classifyLuck(rule, pullsSpent),
+                    isGuaranteed = wasGuaranteed,
+                    isFreeDrop = !countsTowardPity,
+                    companionMidRarityItems = companionsForThisDrop
                 )
+
+                drops.add(drop)
+                if (!countsTowardPity) {
+                    acc.freeDrops.add(drop)
+                } else {
+                    acc.drops.add(drop)
+                }
+
+                // 如果该卡池尚无元数据头图角色，以首个不歪（或首个）高星角色作为头图兜底
+                if (acc.featuredItemName == null && outcome != DropOutcome.OFF_BANNER) {
+                    acc.featuredItemName = record.itemName
+                    acc.featuredItemId = record.itemId.takeIf { it.isNotBlank() }
+                }
             }
         }
 
@@ -169,6 +252,51 @@ class GachaStatEngine(
         } else {
             globalPity
         }
+
+        // 生成按最新卡池倒序的 BannerTimelineSection 列表
+        val bannerSections = bannerBuilders.values
+            .sortedByDescending { it.maxTimestamp }
+            .mapIndexed { idx, acc ->
+                val isLatestBanner = idx == 0
+                val trailingPity = when {
+                    rule.pityResetsPerBanner -> bannerPityMap[acc.bannerKey] ?: 0
+                    isLatestBanner -> globalPity
+                    else -> 0
+                }
+                val trailingCompanions = when {
+                    rule.pityResetsPerBanner -> bannerCompanionsBuffer[acc.bannerKey]?.toList().orEmpty()
+                    isLatestBanner -> globalCompanionsBuffer.toList()
+                    else -> emptyList()
+                }
+                val freeBlock = if (acc.freePulls > 0) {
+                    FreePullBlock(
+                        pullCount = acc.freePulls,
+                        drops = acc.freeDrops.asReversed(),
+                        companionItems = acc.freeCompanions.toList()
+                    )
+                } else {
+                    null
+                }
+                BannerTimelineSection(
+                    bannerKey = acc.bannerKey,
+                    poolId = acc.poolId,
+                    bannerName = acc.bannerName,
+                    dateRangeText = formatDateRange(
+                        startAt = acc.metaStartAt ?: acc.minTimestamp,
+                        endAt = acc.metaEndAt ?: acc.maxTimestamp
+                    ),
+                    featuredItemName = acc.featuredItemName,
+                    featuredItemId = acc.featuredItemId,
+                    totalPulls = acc.totalPulls,
+                    countedPulls = acc.countedPulls,
+                    freePulls = acc.freePulls,
+                    trailingPity = trailingPity,
+                    trailingCompanions = trailingCompanions,
+                    drops = acc.drops.asReversed(),
+                    freePullBlock = freeBlock,
+                    latestTimestamp = acc.maxTimestamp
+                )
+            }
 
         val highCount = sorted.count { it.rarity >= rule.highRarity }
         val midCount = sorted.count { it.rarity == rule.midRarity }
@@ -213,16 +341,100 @@ class GachaStatEngine(
             winRate = winRate,
             latestBannerName = latestBannerDisplayName,
             latestBannerPulls = latestBannerKey?.let { bannerTotalPullsMap[it] } ?: 0,
-            highRarityHistory = drops.asReversed()
+            highRarityHistory = drops.asReversed(),
+            bannerSections = bannerSections
         )
     }
 
-    /**
-     * 判断单次高星是否歪了：
-     * - 返回 true：确认歪（非当期 UP / 常驻池物品）
-     * - 返回 false：确认不歪（当期 UP）
-     * - 返回 null：缺少当期 UP 元数据，无法判定
-     */
+    private fun buildOverviewColumns(
+        gameId: GameId,
+        poolStats: List<PoolStatSummary>
+    ): List<OverviewColumnStat> {
+        val byCategory = poolStats.associateBy { it.rule.category }
+        return PoolRulesRegistry.overviewColumnsFor(gameId).map { spec ->
+            val matched = spec.categories.mapNotNull { byCategory[it] }
+            val totalPulls = matched.sumOf { it.totalPulls }
+            val highCount = matched.sumOf { it.highRarityCount }
+            val allDrops = matched.flatMap { it.highRarityHistory }
+            val upCount = allDrops.count { it.outcome == DropOutcome.UP || it.outcome == DropOutcome.GUARANTEED_UP }
+            val avgHigh = if (allDrops.isNotEmpty()) {
+                allDrops.sumOf { it.pullsSpent }.toDouble() / allDrops.size
+            } else {
+                null
+            }
+            val avgUp = matched.mapNotNull { it.avgPullsPerUpHighRarity }
+                .takeIf { it.isNotEmpty() }
+                ?.average()
+
+            OverviewColumnStat(
+                title = spec.title,
+                totalPulls = totalPulls,
+                highRarityCount = highCount,
+                upCount = upCount,
+                avgPullsPerHigh = avgHigh,
+                avgPullsPerUp = avgUp
+            )
+        }
+    }
+
+    private fun buildAchievementTags(
+        gameId: GameId,
+        ascendingRecords: List<GachaRecordEntity>,
+        poolStats: List<PoolStatSummary>
+    ): List<AccountAchievementTag> {
+        if (ascendingRecords.isEmpty()) return emptyList()
+        val tags = mutableListOf<AccountAchievementTag>()
+        val maxRarity = gameId.maxRarity
+
+        // 1. 十连双金 / 多金（按相同时间戳 + 相同卡池分组判定）
+        val multiGoldCount = ascendingRecords
+            .filter { it.pulledAt > 0L }
+            .groupBy { Triple(it.poolCategory, it.poolId, it.pulledAt) }
+            .values
+            .count { batch -> batch.size >= 2 && batch.count { it.rarity >= maxRarity } >= 2 }
+        if (multiGoldCount > 0) {
+            tags.add(AccountAchievementTag("十连双金 x$multiGoldCount", AchievementTone.GREEN))
+        }
+
+        // 2. 连续吃软保底次数
+        val allDrops = poolStats.flatMap { it.highRarityHistory }
+        val hardPityDrops = allDrops.count { it.luckLevel == LuckLevel.HARD }
+        if (hardPityDrops > 0) {
+            tags.add(AccountAchievementTag("保底 x$hardPityDrops", AchievementTone.PINK))
+        }
+
+        // 3. 最欧一金
+        val luckiest = allDrops.minByOrNull { it.pullsSpent }
+        if (luckiest != null && luckiest.pullsSpent <= 20) {
+            tags.add(AccountAchievementTag("最欧 ${luckiest.pullsSpent}抽", AchievementTone.GREEN))
+        }
+
+        // 4. 小保底连胜 / 总不歪率
+        val totalSmall = poolStats.sumOf { it.smallPityTotalCount }
+        val totalWon = poolStats.sumOf { it.smallPityWonCount }
+        val totalLost = poolStats.sumOf { it.smallPityLostCount }
+        if (totalSmall > 0) {
+            val winPct = (totalWon * 100.0 / totalSmall).toInt()
+            tags.add(
+                AccountAchievementTag(
+                    text = "不歪率 $winPct% ($totalWon/$totalSmall)",
+                    tone = if (winPct >= 50) AchievementTone.GREEN else AchievementTone.PINK
+                )
+            )
+        }
+        if (totalLost > 0) {
+            tags.add(AccountAchievementTag("歪过 x$totalLost", AchievementTone.AMBER))
+        }
+
+        // 5. 欧气出金统计
+        val greatDrops = allDrops.count { it.luckLevel == LuckLevel.GREAT }
+        if (greatDrops > 0) {
+            tags.add(AccountAchievementTag("提前出金 x$greatDrops", AchievementTone.BLUE))
+        }
+
+        return tags.take(6)
+    }
+
     private fun evaluateOffBanner(
         gameId: GameId,
         rule: PoolRule,
@@ -231,7 +443,6 @@ class GachaStatEngine(
     ): Boolean? {
         if (!rule.supportsOffBannerRate) return null
 
-        // 1. 优先依据 pool_metadata 表中的当期 UP 列表判定
         val meta = metadataMap[record.poolId] ?: metadataMap[record.poolName]
         if (meta != null) {
             val upList = parseUpList(meta.upHighRarityJson)
@@ -244,7 +455,6 @@ class GachaStatEngine(
             }
         }
 
-        // 2. 米家活动池回退：根据内置常驻 5★ 名单判定
         return when (gameId) {
             GameId.HSR -> when (rule.category) {
                 PoolRulesRegistry.HSR_CHAR_EVENT, PoolRulesRegistry.HSR_COLLAB_CHAR -> {
@@ -265,7 +475,6 @@ class GachaStatEngine(
                 PoolRulesRegistry.ZZZ_CHAR_EVENT -> record.itemName in PoolRulesRegistry.zzzStandardSChars
                 else -> null
             }
-            // 方舟与终末地若无当期 UP 元数据则返回 null（不误报）
             GameId.ARKNIGHTS, GameId.ENDFIELD -> null
         }
     }
@@ -278,12 +487,10 @@ class GachaStatEngine(
     }
 
     private fun classifyLuck(rule: PoolRule, pullsSpent: Int): LuckLevel {
-        val greatThreshold = (rule.softPityStart * 0.6).toInt().coerceAtLeast(15)
-        val hardThreshold = (rule.softPityStart * 0.98).toInt().coerceAtLeast(greatThreshold + 10)
         return when {
-            pullsSpent <= greatThreshold -> LuckLevel.GREAT
-            pullsSpent >= hardThreshold -> LuckLevel.HARD
-            else -> LuckLevel.NORMAL
+            pullsSpent <= rule.luckGreatMax -> LuckLevel.GREAT
+            pullsSpent <= rule.luckNormalMax -> LuckLevel.NORMAL
+            else -> LuckLevel.HARD
         }
     }
 
@@ -295,8 +502,52 @@ class GachaStatEngine(
         }
     }
 
+    private fun formatDateRange(startAt: Long, endAt: Long): String {
+        if (startAt <= 0L && endAt <= 0L) return ""
+        val zone = ZoneOffset.ofHours(8)
+        val s = if (startAt > 0L) Instant.ofEpochMilli(startAt).atOffset(zone).toLocalDate().format(monthDayFormatter) else ""
+        val e = if (endAt > 0L) Instant.ofEpochMilli(endAt).atOffset(zone).toLocalDate().format(monthDayFormatter) else ""
+        return when {
+            s.isNotBlank() && e.isNotBlank() && s != e -> "$s - $e"
+            s.isNotBlank() -> s
+            else -> e
+        }
+    }
+
+    private fun GachaRecordEntity.toCompanion() = CompanionItem(
+        itemId = itemId,
+        itemName = itemName,
+        rarity = rarity,
+        itemType = itemType
+    )
+
     private fun parseUpList(rawJson: String): List<String> {
         if (rawJson.isBlank() || rawJson == "[]") return emptyList()
         return runCatching { json.decodeFromString<List<String>>(rawJson) }.getOrDefault(emptyList())
+    }
+
+    private class MutableBannerAccumulator(
+        val bannerKey: String,
+        val poolId: String,
+        val bannerName: String,
+        val metaStartAt: Long?,
+        val metaEndAt: Long?,
+        var featuredItemName: String? = null,
+        var featuredItemId: String? = null
+    ) {
+        var totalPulls: Int = 0
+        var countedPulls: Int = 0
+        var freePulls: Int = 0
+        var minTimestamp: Long = Long.MAX_VALUE
+        var maxTimestamp: Long = 0L
+        val drops = mutableListOf<HighRarityDrop>()
+        val freeDrops = mutableListOf<HighRarityDrop>()
+        val freeCompanions = mutableListOf<CompanionItem>()
+
+        fun recordTimestamp(ts: Long) {
+            if (ts <= 0L) return
+            if (ts < minTimestamp) minTimestamp = ts
+            if (ts > maxTimestamp) maxTimestamp = ts
+        }
     }
 }
