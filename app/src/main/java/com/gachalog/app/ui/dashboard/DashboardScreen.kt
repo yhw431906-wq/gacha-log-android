@@ -58,28 +58,37 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
+import com.gachalog.app.core.database.entity.GachaRecordEntity
 import com.gachalog.app.core.database.entity.GameAccountEntity
-import com.gachalog.app.core.metadata.ItemAssetResolver
+import com.gachalog.app.core.database.entity.PoolMetadataEntity
 import com.gachalog.app.core.model.GameId
+import com.gachalog.app.core.model.ServerChannel
 import com.gachalog.app.core.stats.AccountAchievementTag
 import com.gachalog.app.core.stats.AccountGachaSummary
+import com.gachalog.app.core.stats.AccountLuckRating
 import com.gachalog.app.core.stats.AchievementTone
 import com.gachalog.app.core.stats.BannerTimelineSection
 import com.gachalog.app.core.stats.CompanionItem
 import com.gachalog.app.core.stats.DropOutcome
+import com.gachalog.app.core.stats.GachaStatEngine
 import com.gachalog.app.core.stats.HighRarityDrop
 import com.gachalog.app.core.stats.LuckLevel
 import com.gachalog.app.core.stats.OverviewColumnStat
 import com.gachalog.app.core.stats.PoolRule
+import com.gachalog.app.core.stats.PoolRulesRegistry
 import com.gachalog.app.core.stats.PoolStatSummary
+import com.gachalog.app.core.storage.AppThemeMode
+import com.gachalog.app.ui.DashboardUiState
 import com.gachalog.app.ui.MainViewModel
 import com.gachalog.app.ui.components.CharacterAvatar
 import com.gachalog.app.ui.components.CompactTagBadge
 import com.gachalog.app.ui.components.luckBarColor
 import com.gachalog.app.ui.theme.GachaColors
+import com.gachalog.app.ui.theme.GachaLogTheme
 import com.gachalog.app.ui.theme.LocalGachaColors
 import java.time.Instant
 import java.time.ZoneOffset
@@ -97,8 +106,38 @@ fun DashboardScreen(
     val state by viewModel.dashboardState.collectAsState()
     // 订阅头像热更新索引，刷新后界面自动重绘真头像
     val assetIndex by viewModel.assetIndex.collectAsState()
-    val gachaColors = LocalGachaColors.current
 
+    DashboardContent(
+        state = state,
+        assetVersion = assetIndex.updatedAt,
+        resolveAvatarUrl = { gameId, itemId, itemName, itemType ->
+            viewModel.assetResolver.resolveAvatarUrl(gameId, itemId, itemName, itemType)
+        },
+        resolveBannerPreviewUrl = { gameId, itemId, itemName, itemType ->
+            viewModel.assetResolver.resolveBannerPreviewUrl(gameId, itemId, itemName, itemType)
+        },
+        onSelectGame = viewModel::selectGame,
+        onSelectAccount = viewModel::switchAccount,
+        onSelectPoolCategory = { cat -> viewModel.selectPoolCategory(state.selectedGame, cat) },
+        onRefreshMetadata = viewModel::refreshMetadataAndAvatars,
+        onRequestImportFile = onRequestImportFile,
+        onNavigateToAccounts = onNavigateToAccounts
+    )
+}
+
+@Composable
+internal fun DashboardContent(
+    state: DashboardUiState,
+    assetVersion: Long = 0L,
+    resolveAvatarUrl: (GameId, String, String, String) -> String? = { _, _, _, _ -> null },
+    resolveBannerPreviewUrl: (GameId, String, String, String) -> String? = { _, _, _, _ -> null },
+    onSelectGame: (GameId) -> Unit = {},
+    onSelectAccount: (GameAccountEntity) -> Unit = {},
+    onSelectPoolCategory: (String) -> Unit = {},
+    onRefreshMetadata: () -> Unit = {},
+    onRequestImportFile: () -> Unit = {},
+    onNavigateToAccounts: () -> Unit = {}
+) {
     val selectedPoolStat = state.summary?.poolStats?.firstOrNull {
         it.rule.category == state.selectedPoolCategory
     } ?: state.summary?.poolStats?.firstOrNull()
@@ -114,9 +153,9 @@ fun DashboardScreen(
             accounts = state.gameAccounts,
             activeAccount = state.activeAccount,
             isRefreshingMetadata = state.isRefreshingMetadata,
-            onSelectGame = viewModel::selectGame,
-            onSelectAccount = viewModel::switchAccount,
-            onRefreshMetadata = viewModel::refreshMetadataAndAvatars
+            onSelectGame = onSelectGame,
+            onSelectAccount = onSelectAccount,
+            onRefreshMetadata = onRefreshMetadata
         )
 
         val summary = state.summary
@@ -148,7 +187,7 @@ fun DashboardScreen(
                     PoolCategorySegmentedBar(
                         poolStats = summary.poolStats,
                         selectedCategory = selectedPoolStat?.rule?.category,
-                        onSelectCategory = { cat -> viewModel.selectPoolCategory(state.selectedGame, cat) }
+                        onSelectCategory = onSelectPoolCategory
                     )
                 }
 
@@ -163,14 +202,13 @@ fun DashboardScreen(
                         items = selectedPoolStat.bannerSections,
                         key = { "${selectedPoolStat.rule.category}_${it.bannerKey}" }
                     ) { section ->
-                        // 读取 assetIndex.updatedAt 确保索引更新时卡片自动重算 URL
-                        val refreshKey = assetIndex.updatedAt
                         BannerTimelineCard(
                             gameId = state.selectedGame,
                             rule = selectedPoolStat.rule,
                             section = section,
-                            assetResolver = viewModel.assetResolver,
-                            assetVersion = refreshKey
+                            resolveAvatarUrl = resolveAvatarUrl,
+                            resolveBannerPreviewUrl = resolveBannerPreviewUrl,
+                            assetVersion = assetVersion
                         )
                     }
                 }
@@ -392,7 +430,13 @@ private fun AccountOverviewCard(
                 }
             }
 
-            Spacer(modifier = Modifier.height(12.dp))
+            Spacer(modifier = Modifier.height(10.dp))
+
+            // 综合欧气评级横幅（对标小黑盒「近期评分 《欧气满满 / 非入骨髓》」）
+            summary.luckRating?.let { rating ->
+                LuckRatingBanner(rating = rating)
+                Spacer(modifier = Modifier.height(10.dp))
+            }
 
             // 三列大数字核心汇总卡（对标小黑盒顶部三栏）
             Surface(
@@ -437,6 +481,60 @@ private fun AccountOverviewCard(
                 }
             }
         }
+    }
+}
+
+@Composable
+private fun LuckRatingBanner(rating: AccountLuckRating) {
+    val gachaColors = LocalGachaColors.current
+    val accent = when (rating.tone) {
+        AchievementTone.GREEN -> gachaColors.barGreat
+        AchievementTone.PINK -> gachaColors.barHard
+        AchievementTone.AMBER -> gachaColors.barNormal
+        AchievementTone.BLUE -> MaterialTheme.colorScheme.primary
+    }
+
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(10.dp))
+            .background(
+                Brush.horizontalGradient(
+                    colors = listOf(
+                        accent.copy(alpha = if (gachaColors.isDark) 0.30f else 0.22f),
+                        accent.copy(alpha = if (gachaColors.isDark) 0.10f else 0.06f)
+                    )
+                )
+            )
+            .padding(horizontal = 10.dp, vertical = 7.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.SpaceBetween
+    ) {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            CompactTagBadge(
+                text = "欧气评分",
+                backgroundColor = accent,
+                contentColor = if (rating.tone == AchievementTone.AMBER || rating.tone == AchievementTone.GREEN) {
+                    Color(0xFF141821)
+                } else {
+                    Color.White
+                }
+            )
+            Text(
+                text = "《${rating.title}》",
+                style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.ExtraBold
+            )
+        }
+        Text(
+            text = rating.subtitle,
+            fontSize = 11.sp,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            maxLines = 1
+        )
     }
 }
 
@@ -611,7 +709,11 @@ private fun ActivePoolStatusStrip(poolStat: PoolStatSummary) {
                     )
                     if (poolStat.rule.pityResetsPerBanner) {
                         CompactTagBadge(
-                            text = "各期独立保底",
+                            text = if (poolStat.expiredPityFromEndedBanner > 0) {
+                                "上期已结束·水位清零"
+                            } else {
+                                "各期独立·结束清零"
+                            },
                             backgroundColor = MaterialTheme.colorScheme.secondaryContainer,
                             contentColor = MaterialTheme.colorScheme.onSecondaryContainer
                         )
@@ -691,25 +793,28 @@ private fun BannerTimelineCard(
     gameId: GameId,
     rule: PoolRule,
     section: BannerTimelineSection,
-    assetResolver: ItemAssetResolver,
+    resolveAvatarUrl: (GameId, String, String, String) -> String?,
+    resolveBannerPreviewUrl: (GameId, String, String, String) -> String?,
     assetVersion: Long
 ) {
     val gachaColors = LocalGachaColors.current
     val featuredPreviewUrl = remember(section.featuredItemId, section.featuredItemName, assetVersion) {
         if (section.featuredItemName != null || section.featuredItemId != null) {
-            assetResolver.resolveBannerPreviewUrl(
-                gameId = gameId,
-                itemId = section.featuredItemId.orEmpty(),
-                itemName = section.featuredItemName.orEmpty()
+            resolveBannerPreviewUrl(
+                gameId,
+                section.featuredItemId.orEmpty(),
+                section.featuredItemName.orEmpty(),
+                ""
             )
         } else null
     }
     val featuredAvatarUrl = remember(section.featuredItemId, section.featuredItemName, assetVersion) {
         if (section.featuredItemName != null || section.featuredItemId != null) {
-            assetResolver.resolveAvatarUrl(
-                gameId = gameId,
-                itemId = section.featuredItemId.orEmpty(),
-                itemName = section.featuredItemName.orEmpty()
+            resolveAvatarUrl(
+                gameId,
+                section.featuredItemId.orEmpty(),
+                section.featuredItemName.orEmpty(),
+                ""
             )
         } else null
     }
@@ -807,9 +912,9 @@ private fun BannerTimelineCard(
                                     color = GachaColors.TagFree
                                 )
                             }
-                            if (rule.bannerSparkLimit != null && section.countedPulls > 0) {
+                            if (section.sparkProgressText != null) {
                                 Text(
-                                    text = "井进度 ${section.countedPulls}/${rule.bannerSparkLimit}",
+                                    text = section.sparkProgressText,
                                     fontSize = 11.sp,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant
                                 )
@@ -836,14 +941,17 @@ private fun BannerTimelineCard(
                 modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
-                // 1. 当前未出金垫抽行（? 至今 X 抽）
+                // 1. 当前未出金垫抽行（若独立保底池已结束，清晰标注“已清零”而非误导性的“至今”）
                 if (section.trailingPity > 0) {
+                    val isExpiredPity = rule.pityResetsPerBanner && section.isBannerEnded
                     PendingPityRow(
                         gameId = gameId,
                         rule = rule,
                         pityCount = section.trailingPity,
+                        label = if (isExpiredPity) "已清零" else "至今",
+                        isExpired = isExpiredPity,
                         companions = section.trailingCompanions,
-                        assetResolver = assetResolver,
+                        resolveAvatarUrl = resolveAvatarUrl,
                         assetVersion = assetVersion
                     )
                 }
@@ -854,7 +962,7 @@ private fun BannerTimelineCard(
                         gameId = gameId,
                         rule = rule,
                         drop = drop,
-                        assetResolver = assetResolver,
+                        resolveAvatarUrl = resolveAvatarUrl,
                         assetVersion = assetVersion
                     )
                 }
@@ -887,7 +995,7 @@ private fun BannerTimelineCard(
                             gameId = gameId,
                             rule = rule,
                             drop = freeDrop,
-                            assetResolver = assetResolver,
+                            resolveAvatarUrl = resolveAvatarUrl,
                             assetVersion = assetVersion
                         )
                     }
@@ -898,7 +1006,7 @@ private fun BannerTimelineCard(
                             pityCount = freeBlock.pullCount,
                             label = "免费",
                             companions = freeBlock.companionItems,
-                            assetResolver = assetResolver,
+                            resolveAvatarUrl = resolveAvatarUrl,
                             assetVersion = assetVersion
                         )
                     }
@@ -914,8 +1022,9 @@ private fun PendingPityRow(
     rule: PoolRule,
     pityCount: Int,
     label: String = "至今",
+    isExpired: Boolean = false,
     companions: List<CompanionItem>,
-    assetResolver: ItemAssetResolver,
+    resolveAvatarUrl: (GameId, String, String, String) -> String?,
     assetVersion: Long
 ) {
     val gachaColors = LocalGachaColors.current
@@ -924,8 +1033,17 @@ private fun PendingPityRow(
         pityCount <= rule.luckNormalMax -> LuckLevel.NORMAL
         else -> LuckLevel.HARD
     }
-    val barColor = luckBarColor(luck)
-    val fraction = (pityCount.toFloat() / rule.hardPity.coerceAtLeast(1)).coerceIn(0.16f, 1f)
+    val barColor = if (isExpired) {
+        MaterialTheme.colorScheme.surfaceVariant
+    } else {
+        luckBarColor(luck)
+    }
+    val textColor = if (isExpired) {
+        MaterialTheme.colorScheme.onSurfaceVariant
+    } else {
+        gachaColors.barTextOnFill
+    }
+    val fraction = (pityCount.toFloat() / rule.hardPity.coerceAtLeast(1)).coerceIn(0.18f, 0.85f)
 
     Row(
         modifier = Modifier.fillMaxWidth(),
@@ -940,8 +1058,8 @@ private fun PendingPityRow(
                 contentAlignment = Alignment.Center
             ) {
                 Text(
-                    text = "?",
-                    fontSize = 20.sp,
+                    text = if (isExpired) "0" else "?",
+                    fontSize = 18.sp,
                     fontWeight = FontWeight.Bold,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
@@ -959,7 +1077,7 @@ private fun PendingPityRow(
         Column(modifier = Modifier.weight(1f)) {
             Spacer(modifier = Modifier.height(4.dp))
             BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
-                val barWidth = (maxWidth * fraction).coerceAtLeast(58.dp)
+                val barWidth = (maxWidth * fraction).coerceAtLeast(if (isExpired) 130.dp else 58.dp)
                 Box(
                     modifier = Modifier
                         .width(barWidth)
@@ -970,11 +1088,12 @@ private fun PendingPityRow(
                     contentAlignment = Alignment.CenterStart
                 ) {
                     Text(
-                        text = "$pityCount 抽",
-                        color = gachaColors.barTextOnFill,
+                        text = if (isExpired) "未出金 $pityCount 抽（池结束清零）" else "$pityCount 抽",
+                        color = textColor,
                         fontSize = 12.sp,
                         fontWeight = FontWeight.Bold,
-                        maxLines = 1
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
                     )
                 }
             }
@@ -984,7 +1103,7 @@ private fun PendingPityRow(
                 CompanionAvatarRow(
                     gameId = gameId,
                     companions = companions,
-                    assetResolver = assetResolver,
+                    resolveAvatarUrl = resolveAvatarUrl,
                     assetVersion = assetVersion
                 )
             }
@@ -997,18 +1116,18 @@ private fun HighRarityDropRow(
     gameId: GameId,
     rule: PoolRule,
     drop: HighRarityDrop,
-    assetResolver: ItemAssetResolver,
+    resolveAvatarUrl: (GameId, String, String, String) -> String?,
     assetVersion: Long
 ) {
     val gachaColors = LocalGachaColors.current
     val barColor = luckBarColor(drop.luckLevel)
     val fraction = (drop.pullsSpent.toFloat() / rule.hardPity.coerceAtLeast(1)).coerceIn(0.16f, 0.82f)
     val avatarUrl = remember(drop.record.itemId, drop.record.itemName, assetVersion) {
-        assetResolver.resolveAvatarUrl(
-            gameId = gameId,
-            itemId = drop.record.itemId,
-            itemName = drop.record.itemName,
-            itemType = drop.record.itemType
+        resolveAvatarUrl(
+            gameId,
+            drop.record.itemId,
+            drop.record.itemName,
+            drop.record.itemType
         )
     }
     val dateLabel = remember(drop.record.pulledAt, drop.record.rawTimeText) {
@@ -1104,7 +1223,7 @@ private fun HighRarityDropRow(
                 CompanionAvatarRow(
                     gameId = gameId,
                     companions = drop.companionMidRarityItems,
-                    assetResolver = assetResolver,
+                    resolveAvatarUrl = resolveAvatarUrl,
                     assetVersion = assetVersion
                 )
             }
@@ -1116,7 +1235,7 @@ private fun HighRarityDropRow(
 private fun CompanionAvatarRow(
     gameId: GameId,
     companions: List<CompanionItem>,
-    assetResolver: ItemAssetResolver,
+    resolveAvatarUrl: (GameId, String, String, String) -> String?,
     assetVersion: Long
 ) {
     Row(
@@ -1128,11 +1247,11 @@ private fun CompanionAvatarRow(
     ) {
         companions.forEach { item ->
             val url = remember(item.itemId, item.itemName, assetVersion) {
-                assetResolver.resolveAvatarUrl(
-                    gameId = gameId,
-                    itemId = item.itemId,
-                    itemName = item.itemName,
-                    itemType = item.itemType
+                resolveAvatarUrl(
+                    gameId,
+                    item.itemId,
+                    item.itemName,
+                    item.itemType
                 )
             }
             CharacterAvatar(
@@ -1213,4 +1332,256 @@ private fun EmptyDashboardState(
             }
         }
     }
+}
+
+// ============================================================================
+// Android Studio Split 实时预览（浅色纸感 / 暗黑高对比双主题，内置真实统计引擎数据）
+// ============================================================================
+
+@Preview(name = "1. 浅色纸感 · 终末地风格", showBackground = true, widthDp = 390, heightDp = 920)
+@Composable
+private fun DashboardPreviewLightEndfield() {
+    val state = remember { buildPreviewEndfieldState() }
+    GachaLogTheme(themeMode = AppThemeMode.LIGHT) {
+        DashboardContent(state = state)
+    }
+}
+
+@Preview(name = "2. 暗黑高对比 · 星铁风格", showBackground = true, widthDp = 390, heightDp = 920)
+@Composable
+private fun DashboardPreviewDarkHsr() {
+    val state = remember { buildPreviewHsrState() }
+    GachaLogTheme(themeMode = AppThemeMode.DARK) {
+        DashboardContent(state = state)
+    }
+}
+
+@Preview(name = "3. 浅色纸感 · 明日方舟（限定结束清零）", showBackground = true, widthDp = 390, heightDp = 920)
+@Composable
+private fun DashboardPreviewLightArknights() {
+    val state = remember { buildPreviewArknightsState() }
+    GachaLogTheme(themeMode = AppThemeMode.LIGHT) {
+        DashboardContent(state = state)
+    }
+}
+
+private fun buildPreviewEndfieldState(): DashboardUiState {
+    val engine = GachaStatEngine()
+    val account = GameAccountEntity(
+        id = 1,
+        gameId = GameId.ENDFIELD,
+        serverChannel = ServerChannel.CN_OFFICIAL,
+        uid = "1002568740",
+        nickname = "管理员·浮白",
+        isActive = true
+    )
+    val records = mutableListOf<GachaRecordEntity>()
+    var seq = 1L
+
+    fun pushBatch(poolId: String, poolName: String, cat: String, count: Int, midNames: List<String>, baseTs: Long, isFree: Boolean = false) {
+        repeat(count) { idx ->
+            val isMid = idx % 8 == 3
+            records.add(
+                GachaRecordEntity(
+                    gameId = GameId.ENDFIELD,
+                    serverChannel = ServerChannel.CN_OFFICIAL,
+                    uid = account.uid,
+                    recordId = "ef_${seq++}",
+                    poolCategory = cat,
+                    rawPoolType = cat,
+                    poolId = poolId,
+                    poolName = poolName,
+                    itemName = if (isMid) midNames[idx % midNames.size] else "四星干员",
+                    itemType = "干员",
+                    rarity = if (isMid) 5 else 4,
+                    isFree = isFree,
+                    pulledAt = baseTs + seq * 1000L
+                )
+            )
+        }
+    }
+
+    // 卡池 1：万物更新（47抽歪 + 12抽欧 + 免费十连）
+    val ts1 = 1_760_500_000_000L
+    pushBatch("ef_p1", "万物更新", PoolRulesRegistry.EF_CHAR_EVENT, 46, listOf("陈千语", "狼卫", "艾维文娜"), ts1)
+    records.add(GachaRecordEntity(gameId = GameId.ENDFIELD, serverChannel = ServerChannel.CN_OFFICIAL, uid = account.uid, recordId = "ef_${seq++}", poolCategory = PoolRulesRegistry.EF_CHAR_EVENT, rawPoolType = "char", poolId = "ef_p1", poolName = "万物更新", itemName = "余烬", itemType = "干员", rarity = 6, pulledAt = ts1 + seq * 1000L))
+    pushBatch("ef_p1", "万物更新", PoolRulesRegistry.EF_CHAR_EVENT, 11, listOf("佩丽卡", "安洁莉娜"), ts1 + 86_400_000L)
+    records.add(GachaRecordEntity(gameId = GameId.ENDFIELD, serverChannel = ServerChannel.CN_OFFICIAL, uid = account.uid, recordId = "ef_${seq++}", poolCategory = PoolRulesRegistry.EF_CHAR_EVENT, rawPoolType = "char", poolId = "ef_p1", poolName = "万物更新", itemName = "洁尔佩塔", itemType = "干员", rarity = 6, pulledAt = ts1 + 86_400_000L + seq * 1000L))
+    pushBatch("ef_p1", "万物更新", PoolRulesRegistry.EF_CHAR_EVENT, 10, listOf("赛希", "弧光"), ts1 + 90_000_000L, isFree = true)
+
+    // 卡池 2：熔火再聚河（65抽保底 + 至今垫 5 抽）
+    val ts2 = 1_762_500_000_000L
+    pushBatch("ef_p2", "熔火再聚河", PoolRulesRegistry.EF_CHAR_EVENT, 64, listOf("陈千语", "佩丽卡", "狼卫", "赛希", "艾维文娜"), ts2)
+    records.add(GachaRecordEntity(gameId = GameId.ENDFIELD, serverChannel = ServerChannel.CN_OFFICIAL, uid = account.uid, recordId = "ef_${seq++}", poolCategory = PoolRulesRegistry.EF_CHAR_EVENT, rawPoolType = "char", poolId = "ef_p2", poolName = "熔火再聚河", itemName = "莱万汀", itemType = "干员", rarity = 6, pulledAt = ts2 + seq * 1000L))
+    pushBatch("ef_p2", "熔火再聚河", PoolRulesRegistry.EF_CHAR_EVENT, 5, listOf("弧光"), ts2 + 50_000_000L)
+
+    // 庆典池（独立保底）
+    pushBatch("ef_fest1", "辉光庆典寻访", PoolRulesRegistry.EF_CHAR_FESTIVAL, 20, listOf("陈千语", "佩丽卡"), ts2 + 55_000_000L)
+    // 武器池独立计数
+    pushBatch("ef_w1", "武库申领·熔铸", PoolRulesRegistry.EF_WEAPON, 27, listOf("五星长剑", "五星法杖"), ts2 + 60_000_000L)
+    records.add(GachaRecordEntity(gameId = GameId.ENDFIELD, serverChannel = ServerChannel.CN_OFFICIAL, uid = account.uid, recordId = "ef_${seq++}", poolCategory = PoolRulesRegistry.EF_WEAPON, rawPoolType = "weapon", poolId = "ef_w1", poolName = "武库申领·熔铸", itemName = "熔铸之剑", itemType = "武器", rarity = 6, pulledAt = ts2 + 60_000_000L + seq * 1000L))
+    // 基础常驻池独立计数
+    pushBatch("ef_std1", "基础寻访", PoolRulesRegistry.EF_CHAR_STANDARD, 30, listOf("狼卫"), ts2 + 65_000_000L)
+
+    val meta = listOf(
+        PoolMetadataEntity(GameId.ENDFIELD, "ef_p1", PoolRulesRegistry.EF_CHAR_EVENT, "万物更新", """["洁尔佩塔"]"""),
+        PoolMetadataEntity(GameId.ENDFIELD, "ef_p2", PoolRulesRegistry.EF_CHAR_EVENT, "熔火再聚河", """["莱万汀"]"""),
+        PoolMetadataEntity(GameId.ENDFIELD, "ef_w1", PoolRulesRegistry.EF_WEAPON, "武库申领·熔铸", """["熔铸之剑"]""")
+    )
+
+    val summary = engine.computeAccountSummary(GameId.ENDFIELD, records, meta)
+    return DashboardUiState(
+        selectedGame = GameId.ENDFIELD,
+        gameAccounts = listOf(account),
+        activeAccount = account,
+        summary = summary,
+        selectedPoolCategory = PoolRulesRegistry.EF_CHAR_EVENT
+    )
+}
+
+private fun buildPreviewHsrState(): DashboardUiState {
+    val engine = GachaStatEngine()
+    val account = GameAccountEntity(
+        id = 2,
+        gameId = GameId.HSR,
+        serverChannel = ServerChannel.CN_OFFICIAL,
+        uid = "100861234",
+        nickname = "开拓者·星穹",
+        isActive = true
+    )
+    val records = mutableListOf<GachaRecordEntity>()
+    var seq = 1L
+
+    fun addPulls(poolId: String, poolName: String, cat: String, count: Int, baseTs: Long) {
+        val fourStars = listOf("停云", "佩拉", "加拉赫", "三月七", "玲可")
+        repeat(count) { idx ->
+            val isFour = idx % 9 == 4
+            records.add(
+                GachaRecordEntity(
+                    gameId = GameId.HSR,
+                    serverChannel = ServerChannel.CN_OFFICIAL,
+                    uid = account.uid,
+                    recordId = "hsr_${seq++}",
+                    poolCategory = cat,
+                    rawPoolType = if (cat == PoolRulesRegistry.HSR_CHAR_EVENT) "11" else "12",
+                    poolId = poolId,
+                    poolName = poolName,
+                    itemName = if (isFour) fourStars[idx % fourStars.size] else "三星光锥",
+                    itemType = if (isFour) "角色" else "光锥",
+                    rarity = if (isFour) 4 else 3,
+                    pulledAt = baseTs + seq * 1000L
+                )
+            )
+        }
+    }
+
+    val ts1 = 1_755_000_000_000L
+    // 78 抽歪姬子 + 16 抽大保底流萤
+    addPulls("2041", "炽焰燃尽长夜", PoolRulesRegistry.HSR_CHAR_EVENT, 77, ts1)
+    records.add(GachaRecordEntity(gameId = GameId.HSR, serverChannel = ServerChannel.CN_OFFICIAL, uid = account.uid, recordId = "hsr_${seq++}", poolCategory = PoolRulesRegistry.HSR_CHAR_EVENT, rawPoolType = "11", poolId = "2041", poolName = "炽焰燃尽长夜", itemId = "1003", itemName = "姬子", itemType = "角色", rarity = 5, pulledAt = ts1 + seq * 1000L))
+    addPulls("2041", "炽焰燃尽长夜", PoolRulesRegistry.HSR_CHAR_EVENT, 15, ts1 + 3_600_000L)
+    records.add(GachaRecordEntity(gameId = GameId.HSR, serverChannel = ServerChannel.CN_OFFICIAL, uid = account.uid, recordId = "hsr_${seq++}", poolCategory = PoolRulesRegistry.HSR_CHAR_EVENT, rawPoolType = "11", poolId = "2041", poolName = "炽焰燃尽长夜", itemId = "1310", itemName = "流萤", itemType = "角色", rarity = 5, pulledAt = ts1 + 3_600_000L + seq * 1000L))
+    // 垫 12 抽留给下一池
+    addPulls("2041", "炽焰燃尽长夜", PoolRulesRegistry.HSR_CHAR_EVENT, 12, ts1 + 7_200_000L)
+
+    val ts2 = 1_758_000_000_000L
+    // 新池 42 抽（总 54 抽，已垫 12 抽）出飞霄 + 至今 8 抽
+    addPulls("2045", "天击逐风", PoolRulesRegistry.HSR_CHAR_EVENT, 41, ts2)
+    records.add(GachaRecordEntity(gameId = GameId.HSR, serverChannel = ServerChannel.CN_OFFICIAL, uid = account.uid, recordId = "hsr_${seq++}", poolCategory = PoolRulesRegistry.HSR_CHAR_EVENT, rawPoolType = "11", poolId = "2045", poolName = "天击逐风", itemId = "1220", itemName = "飞霄", itemType = "角色", rarity = 5, pulledAt = ts2 + seq * 1000L))
+    addPulls("2045", "天击逐风", PoolRulesRegistry.HSR_CHAR_EVENT, 8, ts2 + 3_600_000L)
+
+    // 独立光锥池（绝不与角色池混算）
+    addPulls("3045", "流光定影", PoolRulesRegistry.HSR_LC_EVENT, 64, ts2 + 7_200_000L)
+    records.add(GachaRecordEntity(gameId = GameId.HSR, serverChannel = ServerChannel.CN_OFFICIAL, uid = account.uid, recordId = "hsr_${seq++}", poolCategory = PoolRulesRegistry.HSR_LC_EVENT, rawPoolType = "12", poolId = "3045", poolName = "流光定影", itemId = "23031", itemName = "我将，巡征追猎", itemType = "光锥", rarity = 5, pulledAt = ts2 + 7_200_000L + seq * 1000L))
+    // 独立联动角色池（gacha_type=21，不与常规角色池共享保底）
+    addPulls("2101", "命运联动跃迁", PoolRulesRegistry.HSR_COLLAB_CHAR, 35, ts2 + 9_000_000L)
+    // 独立常驻池（gacha_type=1）
+    addPulls("1", "群星跃迁", PoolRulesRegistry.HSR_STANDARD, 40, ts2 + 10_000_000L)
+
+    val summary = engine.computeAccountSummary(GameId.HSR, records)
+    return DashboardUiState(
+        selectedGame = GameId.HSR,
+        gameAccounts = listOf(account),
+        activeAccount = account,
+        summary = summary,
+        selectedPoolCategory = PoolRulesRegistry.HSR_CHAR_EVENT
+    )
+}
+
+private fun buildPreviewArknightsState(): DashboardUiState {
+    val engine = GachaStatEngine()
+    val account = GameAccountEntity(
+        id = 3,
+        gameId = GameId.ARKNIGHTS,
+        serverChannel = ServerChannel.CN_OFFICIAL,
+        uid = "56789012",
+        nickname = "博士#0042",
+        isActive = true
+    )
+    val records = mutableListOf<GachaRecordEntity>()
+    var seq = 1L
+
+    fun addAkPulls(poolId: String, poolName: String, cat: String, count: Int, baseTs: Long) {
+        val fiveStars = listOf("拉普兰德", "德克萨斯", "白面鸮", "幽灵鲨", "极境")
+        repeat(count) { idx ->
+            val isFive = idx % 10 == 4
+            records.add(
+                GachaRecordEntity(
+                    gameId = GameId.ARKNIGHTS,
+                    serverChannel = ServerChannel.CN_OFFICIAL,
+                    uid = account.uid,
+                    recordId = "ak_${seq++}",
+                    poolCategory = cat,
+                    rawPoolType = cat,
+                    poolId = poolId,
+                    poolName = poolName,
+                    itemName = if (isFive) fiveStars[idx % fiveStars.size] else "四星干员",
+                    itemType = "干员",
+                    rarity = if (isFive) 5 else 4,
+                    pulledAt = baseTs + seq * 1000L
+                )
+            )
+        }
+    }
+
+    // 限定池 1（已结束）：58 抽歪 1 个 + 24 抽中 UP + 卡池结束遗留 32 抽（水位应自动归 0！）
+    val oldTs = 1_746_000_000_000L
+    addAkPulls("ak_lim_1", "限定寻访·庆典（往期）", PoolRulesRegistry.AK_LIMITED, 57, oldTs)
+    records.add(GachaRecordEntity(gameId = GameId.ARKNIGHTS, serverChannel = ServerChannel.CN_OFFICIAL, uid = account.uid, recordId = "ak_${seq++}", poolCategory = PoolRulesRegistry.AK_LIMITED, rawPoolType = "limited", poolId = "ak_lim_1", poolName = "限定寻访·庆典（往期）", itemName = "银灰", itemType = "干员", rarity = 6, pulledAt = oldTs + seq * 1000L))
+    addAkPulls("ak_lim_1", "限定寻访·庆典（往期）", PoolRulesRegistry.AK_LIMITED, 23, oldTs + 3_600_000L)
+    records.add(GachaRecordEntity(gameId = GameId.ARKNIGHTS, serverChannel = ServerChannel.CN_OFFICIAL, uid = account.uid, recordId = "ak_${seq++}", poolCategory = PoolRulesRegistry.AK_LIMITED, rawPoolType = "limited", poolId = "ak_lim_1", poolName = "限定寻访·庆典（往期）", itemName = "维什戴尔", itemType = "干员", rarity = 6, pulledAt = oldTs + 3_600_000L + seq * 1000L))
+    addAkPulls("ak_lim_1", "限定寻访·庆典（往期）", PoolRulesRegistry.AK_LIMITED, 32, oldTs + 7_200_000L)
+
+    // 标准寻访（跨期共享水位）
+    addAkPulls("ak_std_1", "标准寻访", PoolRulesRegistry.AK_STANDARD, 20, oldTs + 86_400_000L)
+    // 中坚寻访（与标准池独立）
+    addAkPulls("ak_cls_1", "中坚寻访", PoolRulesRegistry.AK_CLASSIC, 15, oldTs + 90_000_000L)
+    // 联动寻访（独立 120 抽保底）
+    addAkPulls("ak_col_1", "联动寻访·迷宫饭", PoolRulesRegistry.AK_COLLAB, 40, oldTs + 95_000_000L)
+
+    val meta = listOf(
+        PoolMetadataEntity(
+            gameId = GameId.ARKNIGHTS,
+            poolId = "ak_lim_1",
+            poolCategory = PoolRulesRegistry.AK_LIMITED,
+            poolName = "限定寻访·庆典（往期）",
+            upHighRarityJson = """["维什戴尔","逻各斯"]""",
+            startAt = oldTs,
+            endAt = oldTs + 14L * 86_400_000L
+        )
+    )
+
+    val summary = engine.computeAccountSummary(
+        gameId = GameId.ARKNIGHTS,
+        ascendingRecords = records,
+        poolMetadataList = meta,
+        nowMillis = oldTs + 30L * 86_400_000L
+    )
+    return DashboardUiState(
+        selectedGame = GameId.ARKNIGHTS,
+        gameAccounts = listOf(account),
+        activeAccount = account,
+        summary = summary,
+        selectedPoolCategory = PoolRulesRegistry.AK_LIMITED
+    )
 }

@@ -106,7 +106,13 @@ class GachaStatEngineTest {
             )
         )
 
-        val summary = engine.computeAccountSummary(GameId.ARKNIGHTS, records, metadata)
+        val summary = engine.computeAccountSummary(
+            gameId = GameId.ARKNIGHTS,
+            ascendingRecords = records,
+            poolMetadataList = metadata,
+            // 模拟限定池 B 仍在开放期（距最后抽卡仅 1 小时）
+            nowMillis = 1_700_100_000_000L + 3_600_000L
+        )
         val limitedPool = summary.poolStats.single { it.rule.category == PoolRulesRegistry.AK_LIMITED }
 
         assertEquals(50, limitedPool.totalPulls)
@@ -114,9 +120,22 @@ class GachaStatEngineTest {
         assertEquals(15, limitedPool.highRarityHistory.single().pullsSpent)
         assertEquals(DropOutcome.UP, limitedPool.highRarityHistory.single().outcome)
         assertEquals(5, limitedPool.currentPity)
+        assertEquals(0, limitedPool.expiredPityFromEndedBanner)
         assertEquals("限定池B", limitedPool.latestBannerName)
         assertEquals(20, limitedPool.latestBannerPulls)
         assertEquals(0.0, limitedPool.offBannerRate!!, 0.001)
+
+        // 当限定池 B 结束超过 21 天（或超过官方 endAt）后，有效水位必须自动归 0，下期限定池从 0 开始！
+        val afterEnded = engine.computeAccountSummary(
+            gameId = GameId.ARKNIGHTS,
+            ascendingRecords = records,
+            poolMetadataList = metadata,
+            nowMillis = 1_700_100_000_000L + 30L * 24 * 60 * 60 * 1000L
+        )
+        val endedLimitedPool = afterEnded.poolStats.single { it.rule.category == PoolRulesRegistry.AK_LIMITED }
+        assertEquals(0, endedLimitedPool.currentPity)
+        assertEquals(5, endedLimitedPool.expiredPityFromEndedBanner)
+        assertTrue(endedLimitedPool.bannerSections.first().isBannerEnded)
     }
 
     @Test
@@ -203,6 +222,51 @@ class GachaStatEngineTest {
         assertEquals(15, dropInB.pullsSpent)
         assertEquals(10, dropInB.carriedPityFromPrevBanner)
         assertEquals(listOf("停云"), dropInB.companionMidRarityItems.map { it.itemName })
+    }
+
+    @Test
+    fun hsrCollabPoolAndRegularPool_doNotSharePityOrGuarantee() {
+        val records = mutableListOf<GachaRecordEntity>()
+        var seq = 1L
+
+        // 在联动角色池（21）歪了姬子 -> 联动池进入大保底，并再垫 7 抽
+        records.add(makeRecord(GameId.HSR, seq++.toString(), PoolRulesRegistry.HSR_COLLAB_CHAR, "21", "collab_1", "姬子", 5, 1_730_000_000_000L))
+        repeat(7) {
+            records.add(makeRecord(GameId.HSR, seq++.toString(), PoolRulesRegistry.HSR_COLLAB_CHAR, "21", "collab_1", "三星光锥", 3, 1_730_000_000_000L + seq * 1000L))
+        }
+
+        // 在常规角色池（11）只抽了 3 抽 -> 既不继承联动池的 7 抽水位，也不继承联动池的大保底
+        repeat(3) {
+            records.add(makeRecord(GameId.HSR, seq++.toString(), PoolRulesRegistry.HSR_CHAR_EVENT, "11", "regular_1", "三星光锥", 3, 1_730_100_000_000L + seq * 1000L))
+        }
+
+        val summary = engine.computeAccountSummary(GameId.HSR, records)
+        val collab = summary.poolStats.single { it.rule.category == PoolRulesRegistry.HSR_COLLAB_CHAR }
+        val regular = summary.poolStats.single { it.rule.category == PoolRulesRegistry.HSR_CHAR_EVENT }
+
+        assertEquals(7, collab.currentPity)
+        assertTrue(collab.nextIsGuaranteed)
+        assertEquals(3, regular.currentPity)
+        assertFalse(regular.nextIsGuaranteed)
+    }
+
+    @Test
+    fun endfieldBanner_switchesFrom120GuaranteeTo240TokenProgressAfterObtainingUp() {
+        val records = mutableListOf<GachaRecordEntity>()
+        var seq = 1L
+        repeat(49) {
+            records.add(makeRecord(GameId.ENDFIELD, seq++.toString(), PoolRulesRegistry.EF_CHAR_EVENT, "char", "ef_1", "四星", 4, 1_740_000_000_000L + seq * 1000L, poolName = "熔火再聚河"))
+        }
+        records.add(makeRecord(GameId.ENDFIELD, seq++.toString(), PoolRulesRegistry.EF_CHAR_EVENT, "char", "ef_1", "莱万汀", 6, 1_740_000_000_000L + seq * 1000L, poolName = "熔火再聚河"))
+
+        val meta = listOf(
+            PoolMetadataEntity(GameId.ENDFIELD, "ef_1", PoolRulesRegistry.EF_CHAR_EVENT, "熔火再聚河", """["莱万汀"]""")
+        )
+        val summary = engine.computeAccountSummary(GameId.ENDFIELD, records, meta)
+        val section = summary.poolStats.single().bannerSections.single()
+
+        assertTrue(section.hasObtainedUp)
+        assertEquals("已出UP · 信物 50/240", section.sparkProgressText)
     }
 
     private fun makeRecord(

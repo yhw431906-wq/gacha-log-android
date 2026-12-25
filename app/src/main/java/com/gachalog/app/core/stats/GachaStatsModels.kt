@@ -25,7 +25,16 @@ enum class AchievementTone {
 }
 
 /**
- * 顶部趣味成就/特征标签（如：十连双金 x3、小保底连胜 x4、歪率 40%）
+ * 顶部综合欧气评级（参考小黑盒「欧皇附体 / 中规中矩 / 非入骨髓」横幅）
+ */
+data class AccountLuckRating(
+    val title: String,
+    val subtitle: String,
+    val tone: AchievementTone
+)
+
+/**
+ * 顶部趣味成就/特征标签（如：十连双金 x3、小保底连胜 x4、不歪率 60%）
  */
 data class AccountAchievementTag(
     val text: String,
@@ -58,7 +67,7 @@ data class HighRarityDrop(
 )
 
 /**
- * 免费十连/赠送抽独立区块（对应终末地等游戏的“免费十连”标注）
+ * 免费十连/赠送抽独立区块（如终末地 30 抽加急招募免费十连，不计保底）
  */
 data class FreePullBlock(
     val pullCount: Int,
@@ -79,7 +88,13 @@ data class BannerTimelineSection(
     val totalPulls: Int,
     val countedPulls: Int,
     val freePulls: Int,
-    /** 仅当该卡池末尾仍有未出金垫抽时 > 0（用于顶部渲染「? 至今 X 抽」） */
+    /** 对于不继承保底的独立池（如方舟限定池、终末地武器池），标记该卡池是否已结束（结束后遗留水位清零） */
+    val isBannerEnded: Boolean = false,
+    /** 本卡池是否已经抽出过当期 UP 高星（用于准确展示 120 抽一次性大保底已达成 / 切换 240 抽信物进度） */
+    val hasObtainedUp: Boolean = false,
+    /** 卡池进度文本（如“井契约 120/300”、“UP大保底 65/120”、“已出UP · 信物 135/240”） */
+    val sparkProgressText: String? = null,
+    /** 本卡池末尾未出金垫抽数（若为已结束的独立池，UI 展示为“已清零 · 未出金 X 抽”而非“至今 X 抽”） */
     val trailingPity: Int,
     val trailingCompanions: List<CompanionItem>,
     val drops: List<HighRarityDrop>,
@@ -106,12 +121,17 @@ data class PoolStatSummary(
     val rule: PoolRule,
     val totalPulls: Int,
     val countedPulls: Int,
+    /** 当前真实有效保底水位：若独立保底池的最新一期已结束，则自动归 0（下期新池从 0 开始） */
     val currentPity: Int,
+    /** 若因为最新一期独立保底池已结束导致水位归 0，记录原本遗留的垫抽数用于友好说明 */
+    val expiredPityFromEndedBanner: Int = 0,
     val nextIsGuaranteed: Boolean,
     val highRarityCount: Int,
     val midRarityCount: Int,
     val avgPullsPerHighRarity: Double?,
     val avgPullsPerUpHighRarity: Double?,
+    val upDropCount: Int = 0,
+    val totalPullsAcrossUpDrops: Int = 0,
     val smallPityTotalCount: Int,
     val smallPityWonCount: Int,
     val smallPityLostCount: Int,
@@ -141,6 +161,7 @@ data class AccountGachaSummary(
     val totalMidRarity: Int,
     val overallHighRarityRate: Double,
     val overallAvgPullsPerHighRarity: Double?,
+    val luckRating: AccountLuckRating? = null,
     val overviewColumns: List<OverviewColumnStat> = emptyList(),
     val achievementTags: List<AccountAchievementTag> = emptyList(),
     val poolStats: List<PoolStatSummary>
