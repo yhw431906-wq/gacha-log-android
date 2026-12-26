@@ -64,6 +64,7 @@ fun AccountsScreen(
 
     var pendingDeleteAccount by remember { mutableStateOf<GameAccountEntity?>(null) }
     var showHoyoLoginDialog by remember { mutableStateOf(false) }
+    var showHypergryphLoginDialog by remember { mutableStateOf(false) }
 
     Column(
         modifier = Modifier
@@ -134,9 +135,7 @@ fun AccountsScreen(
                                 Text("星铁/米游社登录")
                             }
                             OutlinedButton(
-                                onClick = {
-                                    viewModel.showToast("鹰角通行证（方舟官服/B服 + 终末地）将在 Phase 5 接入")
-                                },
+                                onClick = { showHypergryphLoginDialog = true },
                                 modifier = Modifier.weight(1f)
                             ) {
                                 Icon(Icons.AutoMirrored.Rounded.Login, contentDescription = null, modifier = Modifier.size(16.dp))
@@ -238,6 +237,20 @@ fun AccountsScreen(
             onDismiss = { showHoyoLoginDialog = false },
             onSyncSuccess = { msg, gameId ->
                 showHoyoLoginDialog = false
+                viewModel.selectGame(gameId)
+                viewModel.showToast(msg)
+                onNavigateToDashboard()
+            },
+            onShowMessage = viewModel::showToast
+        )
+    }
+
+    if (showHypergryphLoginDialog) {
+        HypergryphLoginDialog(
+            syncService = viewModel.hypergryphSyncService,
+            onDismiss = { showHypergryphLoginDialog = false },
+            onSyncSuccess = { msg, gameId ->
+                showHypergryphLoginDialog = false
                 viewModel.selectGame(gameId)
                 viewModel.showToast(msg)
                 onNavigateToDashboard()

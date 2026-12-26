@@ -13,6 +13,10 @@ import com.gachalog.app.core.storage.ThemePreferenceStore
 import com.gachalog.app.game.hoyo.HoyoGachaClient
 import com.gachalog.app.game.hoyo.HoyoSyncService
 import com.gachalog.app.game.hoyo.MiyoushePassportClient
+import com.gachalog.app.game.hypergryph.ArknightsGachaClient
+import com.gachalog.app.game.hypergryph.EndfieldGachaClient
+import com.gachalog.app.game.hypergryph.HypergryphPassportClient
+import com.gachalog.app.game.hypergryph.HypergryphSyncService
 import kotlinx.serialization.json.Json
 import okhttp3.OkHttpClient
 import java.util.concurrent.TimeUnit
@@ -103,6 +107,27 @@ class AppContainer(context: Context) {
         HoyoSyncService(
             passportClient = miyoushePassportClient,
             gachaClient = hoyoGachaClient,
+            repository = repository
+        )
+    }
+
+    val hypergryphPassportClient: HypergryphPassportClient by lazy {
+        HypergryphPassportClient(okHttpClient = okHttpClient, json = json)
+    }
+
+    val arknightsGachaClient: ArknightsGachaClient by lazy {
+        ArknightsGachaClient(okHttpClient = okHttpClient, json = json)
+    }
+
+    val endfieldGachaClient: EndfieldGachaClient by lazy {
+        EndfieldGachaClient(okHttpClient = okHttpClient, json = json)
+    }
+
+    val hypergryphSyncService: HypergryphSyncService by lazy {
+        HypergryphSyncService(
+            passportClient = hypergryphPassportClient,
+            arknightsClient = arknightsGachaClient,
+            endfieldClient = endfieldGachaClient,
             repository = repository
         )
     }

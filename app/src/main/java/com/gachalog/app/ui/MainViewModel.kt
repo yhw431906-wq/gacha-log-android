@@ -20,6 +20,8 @@ import com.gachalog.app.core.stats.AccountGachaSummary
 import com.gachalog.app.core.storage.AppThemeMode
 import com.gachalog.app.game.hoyo.HoyoSyncProgress
 import com.gachalog.app.game.hoyo.HoyoSyncService
+import com.gachalog.app.game.hypergryph.HypergryphSyncProgress
+import com.gachalog.app.game.hypergryph.HypergryphSyncService
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
@@ -54,6 +56,7 @@ class MainViewModel(
 
     val assetResolver = container.assetResolver
     val hoyoSyncService: HoyoSyncService = container.hoyoSyncService
+    val hypergryphSyncService: HypergryphSyncService = container.hypergryphSyncService
     val themeMode: StateFlow<AppThemeMode> = container.themePreferenceStore.themeMode
     val assetIndex: StateFlow<CachedAssetIndex> = container.assetResolver.index
 
@@ -299,7 +302,22 @@ class MainViewModel(
                 }
             }
             GameId.ARKNIGHTS, GameId.ENDFIELD -> {
-                _toastMessage.value = "${target.gameId.displayName} 官方直连同步将在 Phase 5 接入"
+                viewModelScope.launch {
+                    _syncProgressMessage.value = "正在刷新凭证并同步 ${target.gameId.shortName}（${target.serverChannel.displayName}）…"
+                    val res = hypergryphSyncService.syncLinkedAccount(
+                        account = target,
+                        incremental = true,
+                        onProgress = { p: HypergryphSyncProgress ->
+                            _syncProgressMessage.value = "正在同步 ${p.gameId.shortName} · ${p.poolName} 第 ${p.page} 页（已读 ${p.totalFetched} 条）"
+                        }
+                    )
+                    _syncProgressMessage.value = null
+                    res.onSuccess { summary ->
+                        _toastMessage.value = "同步完成：新增 ${summary.insertedCount} 条，去重跳过 ${summary.skippedCount} 条"
+                    }.onFailure { err ->
+                        _toastMessage.value = err.message ?: "同步失败"
+                    }
+                }
             }
         }
     }

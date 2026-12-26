@@ -38,6 +38,7 @@ import org.json.JSONObject
 fun OfficialCaptchaWebViewDialog(
     challenge: GeetestChallenge,
     title: String = "请完成官方安全验证",
+    baseUrl: String = "https://user.mihoyo.com/",
     onVerified: (resultJson: String) -> Unit,
     onDismiss: () -> Unit
 ) {
@@ -92,7 +93,7 @@ fun OfficialCaptchaWebViewDialog(
                                 "GachaCaptchaBridge"
                             )
                             loadDataWithBaseURL(
-                                "https://user.mihoyo.com/",
+                                baseUrl,
                                 html,
                                 "text/html",
                                 "UTF-8",
