@@ -63,6 +63,7 @@ fun AccountsScreen(
     val gachaColors = LocalGachaColors.current
 
     var pendingDeleteAccount by remember { mutableStateOf<GameAccountEntity?>(null) }
+    var showHoyoLoginDialog by remember { mutableStateOf(false) }
 
     Column(
         modifier = Modifier
@@ -125,14 +126,12 @@ fun AccountsScreen(
                             horizontalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
                             OutlinedButton(
-                                onClick = {
-                                    viewModel.showToast("星铁官服登录（短信+滑块 / 米游社扫码 / 链接）将在 Phase 4 接入")
-                                },
+                                onClick = { showHoyoLoginDialog = true },
                                 modifier = Modifier.weight(1f)
                             ) {
                                 Icon(Icons.AutoMirrored.Rounded.Login, contentDescription = null, modifier = Modifier.size(16.dp))
                                 Spacer(modifier = Modifier.width(4.dp))
-                                Text("米游社登录")
+                                Text("星铁/米游社登录")
                             }
                             OutlinedButton(
                                 onClick = {
@@ -230,6 +229,20 @@ fun AccountsScreen(
                     Text("取消")
                 }
             }
+        )
+    }
+
+    if (showHoyoLoginDialog) {
+        HoyoLoginDialog(
+            syncService = viewModel.hoyoSyncService,
+            onDismiss = { showHoyoLoginDialog = false },
+            onSyncSuccess = { msg, gameId ->
+                showHoyoLoginDialog = false
+                viewModel.selectGame(gameId)
+                viewModel.showToast(msg)
+                onNavigateToDashboard()
+            },
+            onShowMessage = viewModel::showToast
         )
     }
 }

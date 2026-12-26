@@ -10,6 +10,9 @@ import com.gachalog.app.core.security.CredentialStore
 import com.gachalog.app.core.security.EncryptedCredentialStore
 import com.gachalog.app.core.stats.GachaStatEngine
 import com.gachalog.app.core.storage.ThemePreferenceStore
+import com.gachalog.app.game.hoyo.HoyoGachaClient
+import com.gachalog.app.game.hoyo.HoyoSyncService
+import com.gachalog.app.game.hoyo.MiyoushePassportClient
 import kotlinx.serialization.json.Json
 import okhttp3.OkHttpClient
 import java.util.concurrent.TimeUnit
@@ -86,5 +89,21 @@ class AppContainer(context: Context) {
 
     val themePreferenceStore: ThemePreferenceStore by lazy {
         ThemePreferenceStore(appContext)
+    }
+
+    val miyoushePassportClient: MiyoushePassportClient by lazy {
+        MiyoushePassportClient(okHttpClient = okHttpClient, json = json)
+    }
+
+    val hoyoGachaClient: HoyoGachaClient by lazy {
+        HoyoGachaClient(okHttpClient = okHttpClient, json = json)
+    }
+
+    val hoyoSyncService: HoyoSyncService by lazy {
+        HoyoSyncService(
+            passportClient = miyoushePassportClient,
+            gachaClient = hoyoGachaClient,
+            repository = repository
+        )
     }
 }

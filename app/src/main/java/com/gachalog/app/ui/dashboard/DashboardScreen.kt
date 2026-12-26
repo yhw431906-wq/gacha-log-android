@@ -32,6 +32,7 @@ import androidx.compose.material.icons.rounded.CloudDownload
 import androidx.compose.material.icons.rounded.FileUpload
 import androidx.compose.material.icons.rounded.PersonAdd
 import androidx.compose.material.icons.rounded.Refresh
+import androidx.compose.material.icons.rounded.Sync
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
@@ -39,6 +40,7 @@ import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
@@ -120,6 +122,7 @@ fun DashboardScreen(
         onSelectAccount = viewModel::switchAccount,
         onSelectPoolCategory = { cat -> viewModel.selectPoolCategory(state.selectedGame, cat) },
         onRefreshMetadata = viewModel::refreshMetadataAndAvatars,
+        onSyncActiveAccount = viewModel::syncActiveAccountIncremental,
         onRequestImportFile = onRequestImportFile,
         onNavigateToAccounts = onNavigateToAccounts
     )
@@ -135,6 +138,7 @@ internal fun DashboardContent(
     onSelectAccount: (GameAccountEntity) -> Unit = {},
     onSelectPoolCategory: (String) -> Unit = {},
     onRefreshMetadata: () -> Unit = {},
+    onSyncActiveAccount: () -> Unit = {},
     onRequestImportFile: () -> Unit = {},
     onNavigateToAccounts: () -> Unit = {}
 ) {
@@ -147,16 +151,35 @@ internal fun DashboardContent(
             .fillMaxSize()
             .background(MaterialTheme.colorScheme.background)
     ) {
-        // 顶部紧凑工具栏：游戏切换胶囊 + 账号切换 + 刷新卡池与头像资源
+        // 顶部紧凑工具栏：游戏切换胶囊 + 账号切换 + 一键同步 + 刷新卡池与头像资源
         DashboardTopBar(
             selectedGame = state.selectedGame,
             accounts = state.gameAccounts,
             activeAccount = state.activeAccount,
             isRefreshingMetadata = state.isRefreshingMetadata,
+            isSyncingAccount = state.isSyncingAccount,
             onSelectGame = onSelectGame,
             onSelectAccount = onSelectAccount,
+            onSyncActiveAccount = onSyncActiveAccount,
             onRefreshMetadata = onRefreshMetadata
         )
+
+        if (state.isSyncingAccount) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .background(MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f))
+                    .padding(horizontal = 12.dp, vertical = 6.dp)
+            ) {
+                LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+                Spacer(modifier = Modifier.height(4.dp))
+                Text(
+                    text = state.syncProgressMessage ?: "正在增量同步抽卡记录…",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onPrimaryContainer
+                )
+            }
+        }
 
         val summary = state.summary
         val activeAccount = state.activeAccount
@@ -227,8 +250,10 @@ private fun DashboardTopBar(
     accounts: List<GameAccountEntity>,
     activeAccount: GameAccountEntity?,
     isRefreshingMetadata: Boolean,
+    isSyncingAccount: Boolean,
     onSelectGame: (GameId) -> Unit,
     onSelectAccount: (GameAccountEntity) -> Unit,
+    onSyncActiveAccount: () -> Unit,
     onRefreshMetadata: () -> Unit
 ) {
     var accountMenuExpanded by remember { mutableStateOf(false) }
@@ -332,10 +357,32 @@ private fun DashboardTopBar(
                         }
                     }
 
+                    if (activeAccount != null) {
+                        IconButton(
+                            onClick = onSyncActiveAccount,
+                            enabled = !isSyncingAccount,
+                            modifier = Modifier.size(34.dp)
+                        ) {
+                            if (isSyncingAccount) {
+                                CircularProgressIndicator(
+                                    modifier = Modifier.size(16.dp),
+                                    strokeWidth = 2.dp
+                                )
+                            } else {
+                                Icon(
+                                    imageVector = Icons.Rounded.Sync,
+                                    contentDescription = "一键增量同步抽卡记录",
+                                    tint = MaterialTheme.colorScheme.primary,
+                                    modifier = Modifier.size(20.dp)
+                                )
+                            }
+                        }
+                    }
+
                     IconButton(
                         onClick = onRefreshMetadata,
                         enabled = !isRefreshingMetadata,
-                        modifier = Modifier.size(36.dp)
+                        modifier = Modifier.size(34.dp)
                     ) {
                         if (isRefreshingMetadata) {
                             CircularProgressIndicator(

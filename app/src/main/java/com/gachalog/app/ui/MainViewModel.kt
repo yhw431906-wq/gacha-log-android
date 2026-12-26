@@ -18,6 +18,8 @@ import com.gachalog.app.core.model.GameId
 import com.gachalog.app.core.model.ServerChannel
 import com.gachalog.app.core.stats.AccountGachaSummary
 import com.gachalog.app.core.storage.AppThemeMode
+import com.gachalog.app.game.hoyo.HoyoSyncProgress
+import com.gachalog.app.game.hoyo.HoyoSyncService
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
@@ -35,7 +37,9 @@ data class DashboardUiState(
     val activeAccount: GameAccountEntity? = null,
     val summary: AccountGachaSummary? = null,
     val selectedPoolCategory: String? = null,
-    val isRefreshingMetadata: Boolean = false
+    val isRefreshingMetadata: Boolean = false,
+    val isSyncingAccount: Boolean = false,
+    val syncProgressMessage: String? = null
 )
 
 @OptIn(ExperimentalCoroutinesApi::class)
@@ -49,6 +53,7 @@ class MainViewModel(
     private val metadataSyncManager = container.metadataSyncManager
 
     val assetResolver = container.assetResolver
+    val hoyoSyncService: HoyoSyncService = container.hoyoSyncService
     val themeMode: StateFlow<AppThemeMode> = container.themePreferenceStore.themeMode
     val assetIndex: StateFlow<CachedAssetIndex> = container.assetResolver.index
 
@@ -59,6 +64,9 @@ class MainViewModel(
 
     private val _isRefreshingMetadata = MutableStateFlow(false)
     val isRefreshingMetadata: StateFlow<Boolean> = _isRefreshingMetadata.asStateFlow()
+
+    private val _syncProgressMessage = MutableStateFlow<String?>(null)
+    val syncProgressMessage: StateFlow<String?> = _syncProgressMessage.asStateFlow()
 
     private val _toastMessage = MutableStateFlow<String?>(null)
     val toastMessage: StateFlow<String?> = _toastMessage.asStateFlow()
@@ -115,7 +123,8 @@ class MainViewModel(
         activeRecordsAscending,
         activePoolMetadata,
         _selectedPoolCategoryByGame,
-        _isRefreshingMetadata
+        _isRefreshingMetadata,
+        _syncProgressMessage
     ) { values ->
         val game = values[0] as GameId
         @Suppress("UNCHECKED_CAST")
@@ -128,6 +137,7 @@ class MainViewModel(
         @Suppress("UNCHECKED_CAST")
         val selectedPoolMap = values[5] as Map<GameId, String>
         val refreshing = values[6] as Boolean
+        val syncMsg = values[7] as String?
 
         val summary = if (active != null && records.isNotEmpty()) {
             statEngine.computeAccountSummary(game, records, metadata)
@@ -144,7 +154,9 @@ class MainViewModel(
             activeAccount = active,
             summary = summary,
             selectedPoolCategory = chosenPool,
-            isRefreshingMetadata = refreshing
+            isRefreshingMetadata = refreshing,
+            isSyncingAccount = syncMsg != null,
+            syncProgressMessage = syncMsg
         )
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), DashboardUiState())
 
@@ -254,6 +266,41 @@ class MainViewModel(
         viewModelScope.launch {
             repository.deleteGameAccountAndRecords(account.id)
             _toastMessage.value = "已删除账号 ${account.nickname.ifBlank { account.uid }} 及其本地记录"
+        }
+    }
+
+    /**
+     * 对当前选中的已绑定账号执行一键增量同步（当前已接通星铁/米家，Phase 5 接通鹰角/终末地）
+     */
+    fun syncActiveAccountIncremental() {
+        val target = activeAccount.value ?: run {
+            _toastMessage.value = "请先在账号页添加或登录角色"
+            return
+        }
+        if (_syncProgressMessage.value != null) return
+
+        when (target.gameId) {
+            GameId.HSR, GameId.GENSHIN, GameId.ZZZ -> {
+                viewModelScope.launch {
+                    _syncProgressMessage.value = "正在换取 authkey 并同步 ${target.gameId.shortName}…"
+                    val res = hoyoSyncService.syncLinkedAccount(
+                        account = target,
+                        incremental = true,
+                        onProgress = { p: HoyoSyncProgress ->
+                            _syncProgressMessage.value = "正在同步 ${p.poolName} 第 ${p.page} 页（已读 ${p.totalFetched} 条）"
+                        }
+                    )
+                    _syncProgressMessage.value = null
+                    res.onSuccess { summary ->
+                        _toastMessage.value = "同步完成：新增 ${summary.insertedCount} 条，去重跳过 ${summary.skippedCount} 条"
+                    }.onFailure { err ->
+                        _toastMessage.value = err.message ?: "同步失败"
+                    }
+                }
+            }
+            GameId.ARKNIGHTS, GameId.ENDFIELD -> {
+                _toastMessage.value = "${target.gameId.displayName} 官方直连同步将在 Phase 5 接入"
+            }
         }
     }
 
