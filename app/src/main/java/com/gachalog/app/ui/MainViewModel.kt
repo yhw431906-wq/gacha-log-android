@@ -22,6 +22,7 @@ import com.gachalog.app.core.update.AppUpdateUiState
 import com.gachalog.app.core.update.ReleaseUpdateInfo
 import com.gachalog.app.core.update.UpdateCheckResult
 import com.gachalog.app.core.update.UpdateManager
+import com.gachalog.app.core.vision.VisionImportService
 import com.gachalog.app.game.hoyo.HoyoSyncProgress
 import com.gachalog.app.game.hoyo.HoyoSyncService
 import com.gachalog.app.game.hypergryph.HypergryphSyncProgress
@@ -64,6 +65,7 @@ class MainViewModel(
     val hoyoSyncService: HoyoSyncService = container.hoyoSyncService
     val hypergryphSyncService: HypergryphSyncService = container.hypergryphSyncService
     val updateManager: UpdateManager = container.updateManager
+    val visionImportService: VisionImportService = container.visionImportService
     val themeMode: StateFlow<AppThemeMode> = container.themePreferenceStore.themeMode
     val assetIndex: StateFlow<CachedAssetIndex> = container.assetResolver.index
 

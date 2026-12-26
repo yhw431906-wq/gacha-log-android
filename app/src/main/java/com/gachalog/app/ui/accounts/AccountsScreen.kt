@@ -19,6 +19,7 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.Login
+import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.FileUpload
@@ -51,6 +52,7 @@ import com.gachalog.app.ui.MainViewModel
 import com.gachalog.app.ui.components.CompactTagBadge
 import com.gachalog.app.ui.theme.GachaColors
 import com.gachalog.app.ui.theme.LocalGachaColors
+import com.gachalog.app.ui.vision.AiScreenshotImportDialog
 
 @Composable
 fun AccountsScreen(
@@ -60,11 +62,13 @@ fun AccountsScreen(
 ) {
     val vendorAccounts by viewModel.vendorAccounts.collectAsState()
     val gameAccounts by viewModel.allGameAccounts.collectAsState()
+    val selectedGame by viewModel.selectedGame.collectAsState()
     val gachaColors = LocalGachaColors.current
 
     var pendingDeleteAccount by remember { mutableStateOf<GameAccountEntity?>(null) }
     var showHoyoLoginDialog by remember { mutableStateOf(false) }
     var showHypergryphLoginDialog by remember { mutableStateOf(false) }
+    var showAiImportDialog by remember { mutableStateOf(false) }
 
     Column(
         modifier = Modifier
@@ -142,6 +146,14 @@ fun AccountsScreen(
                                 Spacer(modifier = Modifier.width(4.dp))
                                 Text("鹰角/B服登录")
                             }
+                        }
+                        OutlinedButton(
+                            onClick = { showAiImportDialog = true },
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Icon(Icons.Rounded.AutoAwesome, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text("AI 视觉截图识别导入（DeepSeek 等多模型）")
                         }
                     }
                 }
@@ -251,6 +263,22 @@ fun AccountsScreen(
             onDismiss = { showHypergryphLoginDialog = false },
             onSyncSuccess = { msg, gameId ->
                 showHypergryphLoginDialog = false
+                viewModel.selectGame(gameId)
+                viewModel.showToast(msg)
+                onNavigateToDashboard()
+            },
+            onShowMessage = viewModel::showToast
+        )
+    }
+
+    if (showAiImportDialog) {
+        AiScreenshotImportDialog(
+            visionService = viewModel.visionImportService,
+            existingAccounts = gameAccounts,
+            initialGame = selectedGame,
+            onDismiss = { showAiImportDialog = false },
+            onImportSuccess = { msg, gameId ->
+                showAiImportDialog = false
                 viewModel.selectGame(gameId)
                 viewModel.showToast(msg)
                 onNavigateToDashboard()

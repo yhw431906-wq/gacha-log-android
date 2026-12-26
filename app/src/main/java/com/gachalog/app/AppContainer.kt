@@ -11,6 +11,9 @@ import com.gachalog.app.core.security.EncryptedCredentialStore
 import com.gachalog.app.core.stats.GachaStatEngine
 import com.gachalog.app.core.storage.ThemePreferenceStore
 import com.gachalog.app.core.update.UpdateManager
+import com.gachalog.app.core.vision.OpenAiVisionClient
+import com.gachalog.app.core.vision.VisionApiConfigStore
+import com.gachalog.app.core.vision.VisionImportService
 import com.gachalog.app.game.hoyo.HoyoGachaClient
 import com.gachalog.app.game.hoyo.HoyoSyncService
 import com.gachalog.app.game.hoyo.MiyoushePassportClient
@@ -101,6 +104,22 @@ class AppContainer(context: Context) {
             context = appContext,
             okHttpClient = okHttpClient,
             json = json
+        )
+    }
+
+    val visionApiConfigStore: VisionApiConfigStore by lazy {
+        VisionApiConfigStore(credentialStore = credentialStore)
+    }
+
+    val openAiVisionClient: OpenAiVisionClient by lazy {
+        OpenAiVisionClient(baseOkHttpClient = okHttpClient, json = json)
+    }
+
+    val visionImportService: VisionImportService by lazy {
+        VisionImportService(
+            configStore = visionApiConfigStore,
+            visionClient = openAiVisionClient,
+            repository = repository
         )
     }
 

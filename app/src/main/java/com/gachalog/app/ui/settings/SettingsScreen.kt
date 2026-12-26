@@ -56,6 +56,7 @@ import com.gachalog.app.core.storage.CacheCleanupManager
 import com.gachalog.app.core.update.AppUpdateUiState
 import com.gachalog.app.ui.MainViewModel
 import com.gachalog.app.ui.theme.LocalGachaColors
+import com.gachalog.app.ui.vision.AiScreenshotImportDialog
 
 @Composable
 fun SettingsScreen(
@@ -69,9 +70,11 @@ fun SettingsScreen(
     val syncLogs by viewModel.recentSyncLogs.collectAsState()
     val isRefreshingMetadata by viewModel.isRefreshingMetadata.collectAsState()
     val updateState by viewModel.updateState.collectAsState()
+    val selectedGame by viewModel.selectedGame.collectAsState()
     val gachaColors = LocalGachaColors.current
 
     var showExportDialog by remember { mutableStateOf(false) }
+    var showAiImportDialog by remember { mutableStateOf(false) }
     var backupCount by remember { mutableStateOf(DatabaseBackupManager.listBackups(context).size) }
 
     Column(
@@ -151,11 +154,9 @@ fun SettingsScreen(
                     HorizontalDivider(color = gachaColors.cardBorder, thickness = 0.6.dp)
                     SettingsActionRow(
                         icon = Icons.Rounded.AutoAwesome,
-                        title = "AI 视觉截图识别导入（预留）",
-                        subtitle = "支持 DeepSeek (deepseek-flash) 及 OpenAI 兼容多模态接口（Phase 7 接入）",
-                        onClick = {
-                            viewModel.showToast("AI 截图识别模块（含 DeepSeek 预设与人工校对页）已规划在 Phase 7 落地")
-                        }
+                        title = "AI 视觉截图识别导入（BYOK）",
+                        subtitle = "支持 DeepSeek (deepseek-flash) / 通义千问 / 智谱 / OpenAI 自定义接口，含人工校对与防重预警",
+                        onClick = { showAiImportDialog = true }
                     )
                 }
             }
@@ -272,6 +273,21 @@ fun SettingsScreen(
                 showExportDialog = false
                 onRequestExportAccount(acc, fmt)
             }
+        )
+    }
+
+    if (showAiImportDialog) {
+        AiScreenshotImportDialog(
+            visionService = viewModel.visionImportService,
+            existingAccounts = allAccounts,
+            initialGame = selectedGame,
+            onDismiss = { showAiImportDialog = false },
+            onImportSuccess = { msg, gameId ->
+                showAiImportDialog = false
+                viewModel.selectGame(gameId)
+                viewModel.showToast(msg)
+            },
+            onShowMessage = viewModel::showToast
         )
     }
 }

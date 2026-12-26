@@ -87,7 +87,8 @@ enum class SyncSource(val displayName: String) {
     URL_SYNC("链接拉取"),
     IMPORT_UIGF("UIGF 导入"),
     IMPORT_JSON("JSON 导入"),
-    IMPORT_CSV("CSV 导入")
+    IMPORT_CSV("CSV 导入"),
+    IMPORT_AI_VISION("AI 截图识别")
 }
 
 enum class SyncStatus {
