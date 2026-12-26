@@ -10,6 +10,7 @@ import com.gachalog.app.core.security.CredentialStore
 import com.gachalog.app.core.security.EncryptedCredentialStore
 import com.gachalog.app.core.stats.GachaStatEngine
 import com.gachalog.app.core.storage.ThemePreferenceStore
+import com.gachalog.app.core.update.UpdateManager
 import com.gachalog.app.game.hoyo.HoyoGachaClient
 import com.gachalog.app.game.hoyo.HoyoSyncService
 import com.gachalog.app.game.hoyo.MiyoushePassportClient
@@ -93,6 +94,14 @@ class AppContainer(context: Context) {
 
     val themePreferenceStore: ThemePreferenceStore by lazy {
         ThemePreferenceStore(appContext)
+    }
+
+    val updateManager: UpdateManager by lazy {
+        UpdateManager(
+            context = appContext,
+            okHttpClient = okHttpClient,
+            json = json
+        )
     }
 
     val miyoushePassportClient: MiyoushePassportClient by lazy {

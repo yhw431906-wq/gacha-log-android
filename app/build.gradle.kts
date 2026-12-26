@@ -10,12 +10,15 @@ android {
     compileSdk = 37
     buildToolsVersion = "36.0.0"
 
+    val ciVersionCode = System.getenv("RELEASE_VERSION_CODE")?.toIntOrNull()
+    val ciVersionName = System.getenv("RELEASE_VERSION_NAME")?.takeIf { it.isNotBlank() }
+
     defaultConfig {
         applicationId = "com.gachalog.app"
         minSdk = 26
         targetSdk = 36
-        versionCode = 1
-        versionName = "0.1.0"
+        versionCode = ciVersionCode ?: 1
+        versionName = ciVersionName ?: "0.1.0"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
 

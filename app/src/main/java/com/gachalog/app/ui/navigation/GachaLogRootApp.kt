@@ -37,6 +37,7 @@ import androidx.navigation.compose.rememberNavController
 import com.gachalog.app.core.io.ExportedPayload
 import com.gachalog.app.ui.MainViewModel
 import com.gachalog.app.ui.accounts.AccountsScreen
+import com.gachalog.app.ui.components.AppUpdateDialog
 import com.gachalog.app.ui.dashboard.DashboardScreen
 import com.gachalog.app.ui.records.RecordsScreen
 import com.gachalog.app.ui.settings.SettingsScreen
@@ -65,7 +66,13 @@ fun GachaLogRootApp(viewModel: MainViewModel) {
 
     val snackbarHostState = remember { SnackbarHostState() }
     val toastMessage by viewModel.toastMessage.collectAsState()
+    val updateState by viewModel.updateState.collectAsState()
     var pendingExportPayload by remember { mutableStateOf<ExportedPayload?>(null) }
+
+    // 启动时后台静默检查一次 GitHub Releases 更新（每 12 小时最多一次，无打扰）
+    LaunchedEffect(Unit) {
+        viewModel.checkAppUpdate(manual = false)
+    }
 
     LaunchedEffect(toastMessage) {
         val msg = toastMessage ?: return@LaunchedEffect
@@ -190,4 +197,14 @@ fun GachaLogRootApp(viewModel: MainViewModel) {
             }
         }
     }
+
+    AppUpdateDialog(
+        state = updateState,
+        updateManager = viewModel.updateManager,
+        onStartDownload = viewModel::startApkDownload,
+        onCancelDownload = viewModel::cancelApkDownload,
+        onIgnoreVersion = viewModel::ignoreUpdateVersion,
+        onDismiss = viewModel::dismissUpdateDialog,
+        onMessage = viewModel::showToast
+    )
 }

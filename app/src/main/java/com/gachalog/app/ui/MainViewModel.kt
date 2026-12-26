@@ -18,11 +18,17 @@ import com.gachalog.app.core.model.GameId
 import com.gachalog.app.core.model.ServerChannel
 import com.gachalog.app.core.stats.AccountGachaSummary
 import com.gachalog.app.core.storage.AppThemeMode
+import com.gachalog.app.core.update.AppUpdateUiState
+import com.gachalog.app.core.update.ReleaseUpdateInfo
+import com.gachalog.app.core.update.UpdateCheckResult
+import com.gachalog.app.core.update.UpdateManager
 import com.gachalog.app.game.hoyo.HoyoSyncProgress
 import com.gachalog.app.game.hoyo.HoyoSyncService
 import com.gachalog.app.game.hypergryph.HypergryphSyncProgress
 import com.gachalog.app.game.hypergryph.HypergryphSyncService
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -57,8 +63,13 @@ class MainViewModel(
     val assetResolver = container.assetResolver
     val hoyoSyncService: HoyoSyncService = container.hoyoSyncService
     val hypergryphSyncService: HypergryphSyncService = container.hypergryphSyncService
+    val updateManager: UpdateManager = container.updateManager
     val themeMode: StateFlow<AppThemeMode> = container.themePreferenceStore.themeMode
     val assetIndex: StateFlow<CachedAssetIndex> = container.assetResolver.index
+
+    private val _updateState = MutableStateFlow<AppUpdateUiState>(AppUpdateUiState.Idle)
+    val updateState: StateFlow<AppUpdateUiState> = _updateState.asStateFlow()
+    private var activeDownloadJob: Job? = null
 
     private val _selectedGame = MutableStateFlow(GameId.HSR)
     val selectedGame: StateFlow<GameId> = _selectedGame.asStateFlow()
@@ -269,6 +280,87 @@ class MainViewModel(
         viewModelScope.launch {
             repository.deleteGameAccountAndRecords(account.id)
             _toastMessage.value = "已删除账号 ${account.nickname.ifBlank { account.uid }} 及其本地记录"
+        }
+    }
+
+    /**
+     * 检查 GitHub Releases 更新（manual=true 为设置页主动触发，manual=false 为启动静默检查）
+     */
+    fun checkAppUpdate(manual: Boolean) {
+        if (_updateState.value is AppUpdateUiState.Checking || _updateState.value is AppUpdateUiState.Downloading) {
+            return
+        }
+        if (!manual && !updateManager.shouldAutoCheckNow()) return
+
+        viewModelScope.launch {
+            if (manual) {
+                _updateState.value = AppUpdateUiState.Checking
+            } else {
+                updateManager.markAutoChecked()
+            }
+            when (val res = updateManager.checkForUpdate(respectIgnoredVersion = !manual)) {
+                is UpdateCheckResult.Available -> {
+                    _updateState.value = AppUpdateUiState.UpdateAvailable(res.info)
+                }
+                is UpdateCheckResult.UpToDate -> {
+                    _updateState.value = AppUpdateUiState.Idle
+                    if (manual) {
+                        val hint = if (res.latestVersion == null) {
+                            "当前已是最新版本（v${res.currentVersion}，仓库尚未发布新版本）"
+                        } else {
+                            "当前已是最新版本（v${res.currentVersion}）"
+                        }
+                        _toastMessage.value = hint
+                    }
+                }
+                is UpdateCheckResult.Failed -> {
+                    _updateState.value = AppUpdateUiState.Idle
+                    if (manual) {
+                        _toastMessage.value = res.message
+                    }
+                }
+            }
+        }
+    }
+
+    fun startApkDownload(info: ReleaseUpdateInfo) {
+        activeDownloadJob?.cancel()
+        activeDownloadJob = viewModelScope.launch {
+            _updateState.value = AppUpdateUiState.Downloading(info, 0L, info.apkSizeBytes)
+            try {
+                val res = updateManager.downloadApk(info) { downloaded, total ->
+                    _updateState.value = AppUpdateUiState.Downloading(info, downloaded, total)
+                }
+                res.onSuccess { apkFile ->
+                    _updateState.value = AppUpdateUiState.ReadyToInstall(info, apkFile)
+                }.onFailure { err ->
+                    _updateState.value = AppUpdateUiState.Error(
+                        message = err.message ?: "安装包下载失败，请检查网络后重试",
+                        retryInfo = info
+                    )
+                }
+            } catch (_: CancellationException) {
+                _updateState.value = AppUpdateUiState.Idle
+                _toastMessage.value = "已取消下载并清理临时文件"
+            }
+        }
+    }
+
+    fun cancelApkDownload() {
+        activeDownloadJob?.cancel()
+        activeDownloadJob = null
+        _updateState.value = AppUpdateUiState.Idle
+    }
+
+    fun ignoreUpdateVersion(versionName: String) {
+        updateManager.ignoreVersion(versionName)
+        _updateState.value = AppUpdateUiState.Idle
+        _toastMessage.value = "已忽略 v$versionName，仍可在设置页随时手动检查更新"
+    }
+
+    fun dismissUpdateDialog() {
+        if (_updateState.value !is AppUpdateUiState.Downloading) {
+            _updateState.value = AppUpdateUiState.Idle
         }
     }
 

@@ -53,6 +53,7 @@ import com.gachalog.app.core.io.TimeFormatters
 import com.gachalog.app.core.model.GameId
 import com.gachalog.app.core.storage.AppThemeMode
 import com.gachalog.app.core.storage.CacheCleanupManager
+import com.gachalog.app.core.update.AppUpdateUiState
 import com.gachalog.app.ui.MainViewModel
 import com.gachalog.app.ui.theme.LocalGachaColors
 
@@ -67,6 +68,7 @@ fun SettingsScreen(
     val allAccounts by viewModel.allGameAccounts.collectAsState()
     val syncLogs by viewModel.recentSyncLogs.collectAsState()
     val isRefreshingMetadata by viewModel.isRefreshingMetadata.collectAsState()
+    val updateState by viewModel.updateState.collectAsState()
     val gachaColors = LocalGachaColors.current
 
     var showExportDialog by remember { mutableStateOf(false) }
@@ -186,11 +188,13 @@ fun SettingsScreen(
                     HorizontalDivider(color = gachaColors.cardBorder, thickness = 0.6.dp)
                     SettingsActionRow(
                         icon = Icons.Rounded.SystemUpdate,
-                        title = "检查应用更新（GitHub Releases）",
+                        title = if (updateState is AppUpdateUiState.Checking) {
+                            "正在检查 GitHub Releases 更新…"
+                        } else {
+                            "检查应用更新（GitHub Releases）"
+                        },
                         subtitle = "当前版本 v${BuildConfig.VERSION_NAME} · 覆盖升级保留全部数据并自动清理旧安装包",
-                        onClick = {
-                            viewModel.showToast("应用内一键下载安装与自动清理安装包将在 Phase 6 接入")
-                        }
+                        onClick = { viewModel.checkAppUpdate(manual = true) }
                     )
                 }
             }
